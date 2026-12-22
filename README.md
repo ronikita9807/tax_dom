@@ -70,6 +70,11 @@ the rules can be tested without a database and the locking code can be reviewed 
 - A firm cannot pay itself.
 - The same payee may appear several times in a request, as in the sample.
 - Unknown JSON fields are ignored.
+- An idempotency key has 1 to 255 printable ASCII characters and is unique within a firm; anything
+  else gives 422. Keys never expire, on purpose: they live with the payments they protect, and an
+  expired key would make a late repeat pay twice.
+- Repeats are compared by meaning: `"300"` and `"300.00"` are the same amount, while the order of
+  the payments matters.
 
 ## Differences from the schema in the brief
 
@@ -112,6 +117,7 @@ the rules can be tested without a database and the locking code can be reviewed 
 - **Store denied requests.** They matter for support and auditing (who tried to pay whom, and
   why it was refused), so they deserve a place in the database and not only in the logs. The
   brief does not ask for it, so we left it out: a denied request rolls back and is only logged.
+- Let idempotency keys expire after a documented period, if their number ever becomes a problem.
 - Issue, rotate and revoke API keys; add users and roles.
 - Keep a double-entry ledger, so that every balance can be derived from its history.
 - Add metrics, tracing, rate limiting and a limit on the size of a request body.

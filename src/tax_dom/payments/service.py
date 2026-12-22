@@ -37,7 +37,9 @@ class BulkPaymentsService:
                     message="A firm can only pay from its own balance.",
                 )
             idempotency = (
-                Idempotency(idempotency_key, hash_request(command)) if idempotency_key else None
+                Idempotency(idempotency_key, hash_request(command))
+                if idempotency_key is not None
+                else None
             )
             with self._transactions.begin():
                 bulk_payment, is_repeated = self._apply_once(command, idempotency)
