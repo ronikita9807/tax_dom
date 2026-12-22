@@ -3,18 +3,6 @@
 A web service that lets an accounting firm pay many other firms in one request: either every
 payment is applied, or none is.
 
-> Work in progress. The notes below are collected while the service is being built; the
-> solution overview and run instructions will follow.
->
-> - [x] Application skeleton: settings, connection pool, uniform error responses
-> - [x] Database schema and migration
-> - [x] Request validation and the rules that accept or deny a request
-> - [x] `POST /bulk-payments`: row locks and a single transaction
-> - [x] Concurrency tests
-> - [x] API keys
-> - [x] Idempotency key
-> - [x] Docker Compose, demo data, health check, CI
-
 ## Run
 
 You need Docker. This starts PostgreSQL, applies the migrations, adds the three firms of the brief
@@ -78,7 +66,8 @@ uv run pytest tests/unit
 uv run pytest tests/integration
 ```
 
-CI runs both, together with `ruff`, `pyright` and `mypy`, on every push.
+CI runs both, together with `ruff`, `pyright` and `mypy`, and starts the service with Docker
+Compose on every push.
 
 ## Approach
 
@@ -185,6 +174,9 @@ the rules can be tested without a database and the locking code can be reviewed 
 - Let idempotency keys expire after a documented period, if their number ever becomes a problem.
 - Issue, rotate and revoke API keys; add users and roles.
 - Keep a double-entry ledger, so that every balance can be derived from its history.
+- Give `/health` its own connection. It shares the pool with payments, so when many requests wait
+  for one busy firm it may take seconds to answer, and a load balancer with a short timeout could
+  drop a working instance.
 - Add metrics, tracing, rate limiting and a limit on the size of a request body.
 
 ## Two quick questions
