@@ -209,9 +209,11 @@ optional idempotency key, a separate table that links the payments of a request,
 the storage of denied requests to keep the scope reasonable.
 
 - [`CLAUDE.md`](CLAUDE.md) holds the instructions and decisions the agent worked from (in Russian).
-- [`docs/ai-logs/`](docs/ai-logs/) holds the conversations, unedited (mostly in Russian). Only the
-  context that Claude Code adds by itself is left out, such as system reminders and tool lists. The
-  original session files are available on request.
+- [`docs/ai-logs/`](docs/ai-logs/) holds the conversations (mostly in Russian). The dialogue is not
+  cleaned up or summarised. The only edits: my work email, details of my employer and names of my
+  other projects are replaced with `[redacted]`, and the full text of the brief is removed because
+  it belongs to TaxDome. Left out are the context that Claude Code adds by itself, such as system reminders and tool lists, and
+  the model's internal reasoning notes. The original session files are available on request.
 
 ## Two quick questions
 
