@@ -12,7 +12,7 @@ payment is applied, or none is.
 > - [x] `POST /bulk-payments`: row locks and a single transaction
 > - [x] Concurrency tests
 > - [x] API keys
-> - [ ] Idempotency key
+> - [x] Idempotency key
 > - [ ] Docker Compose, demo data, health check, CI
 
 ## Approach
@@ -30,6 +30,13 @@ The locks live in the database, so this holds for any number of server instances
 cannot spend the same money, because the second one waits and then reads the new balance. They do
 not deadlock either, because every request locks firms in the same order. The price is that
 simultaneous payments to one popular firm wait for each other.
+
+**Repeating a request safely.** If a response is lost, the client cannot tell whether the money
+moved, and sending the request again would pay twice. With the optional `Idempotency-Key` header a
+repeat returns the first result and moves no money. The key is looked up while the payer is
+locked, so parallel duplicates are applied once as well. The same key with a different request is
+denied, and a denied request does not use up its key. Without the header the service behaves
+exactly as the brief describes.
 
 **Why not a conditional update?** `UPDATE ... SET balance = balance - x WHERE balance >= x` also
 prevents double spending, and it would be enough if we only debited the payer. But the same
@@ -63,6 +70,11 @@ the rules can be tested without a database and the locking code can be reviewed 
 - A firm cannot pay itself.
 - The same payee may appear several times in a request, as in the sample.
 - Unknown JSON fields are ignored.
+- An idempotency key has 1 to 255 printable ASCII characters and is unique within a firm; anything
+  else gives 422. Keys never expire, on purpose: they live with the payments they protect, and an
+  expired key would make a late repeat pay twice.
+- Repeats are compared by meaning: `"300"` and `"300.00"` are the same amount, while the order of
+  the payments matters.
 
 ## Differences from the schema in the brief
 
@@ -105,6 +117,7 @@ the rules can be tested without a database and the locking code can be reviewed 
 - **Store denied requests.** They matter for support and auditing (who tried to pay whom, and
   why it was refused), so they deserve a place in the database and not only in the logs. The
   brief does not ask for it, so we left it out: a denied request rolls back and is only logged.
+- Let idempotency keys expire after a documented period, if their number ever becomes a problem.
 - Issue, rotate and revoke API keys; add users and roles.
 - Keep a double-entry ledger, so that every balance can be derived from its history.
 - Add metrics, tracing, rate limiting and a limit on the size of a request body.

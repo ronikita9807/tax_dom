@@ -1,10 +1,12 @@
 """Rules that decide whether a bulk payment is applied and how it moves money."""
 
+import json
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
+from hashlib import sha256
 from uuid import UUID
 
 from tax_dom.payments.commands import CreateBulkPaymentCommand
@@ -16,6 +18,7 @@ class DenialReason(StrEnum):
     SELF_PAYMENT = "self_payment"
     UNKNOWN_FIRM = "unknown_firm"
     INSUFFICIENT_FUNDS = "insufficient_funds"
+    IDEMPOTENCY_KEY_REUSED = "idempotency_key_reused"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,6 +55,44 @@ class BulkPayment:
     payer_firm_uuid: UUID
     total_cents: int
     payments: tuple[Payment, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Idempotency:
+    """Client key of a request together with the hash that tells whether a repeat is the same."""
+
+    key: str
+    request_hash: str
+
+
+@dataclass(frozen=True, slots=True)
+class AppliedRequest:
+    """A request that was applied earlier under an idempotency key."""
+
+    request_hash: str
+    bulk_payment: BulkPayment
+
+
+def hash_request(command: CreateBulkPaymentCommand) -> str:
+    """Hash the meaning of the request, not its spelling: "300" and "300.00" are the same.
+
+    The hashes are stored, so changing this format makes old keys look reused.
+    """
+    content = [
+        str(command.payer_firm_uuid),
+        [[str(p.payee_firm_uuid), p.amount_cents, p.description] for p in command.payments],
+    ]
+    return sha256(json.dumps(content).encode()).hexdigest()
+
+
+def replay(applied: AppliedRequest, idempotency: Idempotency) -> BulkPayment:
+    """Return the earlier result, unless the key now comes with a different request."""
+    if applied.request_hash != idempotency.request_hash:
+        raise RequestDeniedError(
+            error_code=DenialReason.IDEMPOTENCY_KEY_REUSED,
+            message="The Idempotency-Key was already used for a different request.",
+        )
+    return applied.bulk_payment
 
 
 def settle(command: CreateBulkPaymentCommand, firms: Iterable[Firm]) -> Settlement:
