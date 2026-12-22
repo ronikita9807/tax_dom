@@ -66,3 +66,11 @@ def test_schema_example_is_valid_and_amount_is_documented_as_string() -> None:
 
     CreateBulkPaymentCommand.model_validate(schema["example"])
     assert schema["$defs"]["PaymentCommand"]["properties"]["amount"]["type"] == "string"
+
+
+def test_oversized_list_is_rejected_before_its_items_are_validated() -> None:
+    with pytest.raises(ValidationError) as error:
+        CreateBulkPaymentCommand.model_validate({"payer_firm_uuid": PAYER, "payments": [{}] * 1001})
+
+    # One error for the list: reporting every item would turn a small body into a huge response.
+    assert [e["loc"] for e in error.value.errors()] == [("payments",)]
