@@ -248,6 +248,7 @@ src/tax_dom/
   auth/                     # API key -> firm
   shared/
     exceptions.py           # domain exception hierarchy
+    error_handlers.py       # exception -> HTTP mapping, the single error body
     db.py                   # engine, sessionmaker, Base, naming convention
     dependencies.py         # get_session (yield), get_settings
     settings.py             # pydantic-settings Settings
@@ -331,7 +332,10 @@ tests/                      # mirrors src/tax_dom
 - Роутеры тонкие: распарсить вход → вызвать сервис → вернуть DTO.
 - **Хендлеры — обычный `def`:** проект синхронный, ввод-вывод только в БД. FastAPI
   выполняет `def` в пуле потоков, event loop не блокируется. Обращаться к БД из `async def`
-  запрещено. Размер пула соединений согласован с числом потоков воркера.
+  запрещено. Число потоков воркера равно размеру пула соединений (`create_app()`).
+- **Не держать соединение между зависимостью и хендлером:** они выполняются в разных
+  потоках, и под нагрузкой запросы с соединением ждали бы потоков, занятых ожиданием
+  соединения. Зависимость, читающая БД (проверка API-ключа), завершает свою транзакцию.
 - `response_model` / аннотация возврата у каждого роута; явный `status_code`
   (201 на создание, 204 без тела); `responses=` для ошибок.
 - Параметры — через `Annotated[..., Path(...)]`, `Query(...)` с ограничениями.
