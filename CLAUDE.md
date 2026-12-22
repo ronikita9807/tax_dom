@@ -130,6 +130,9 @@ Python 3.14, `uv`, src-layout (`src/tax_dom/`). Модульная гексаг�
 - `BIGINT` вместо `INTEGER` для центов: 32 бита кончаются примерно на $21,5 млн.
 - `NOT NULL` везде, `UNIQUE (firms.uuid)`, FK из `payments` на `firms`.
 - `CHECK`: `balance_cents >= 0`, `amount_cents > 0`, `payer_firm_id <> payee_firm_id`.
+  Ещё: `firms.uuid` только в каноничной форме, ключ идемпотентности только вместе с хешем
+  запроса, `api_keys.key_hash` похож на SHA-256 (открытый ключ по ошибке не сохранить).
+- `id` остаются `INTEGER`, как в задании.
 - Отдельных индексов на `payments` нет: ответ на повтор собираем по индексу
   `UNIQUE (bulk_payment_id, position)`.
 - Сид из задания вставляет явные `id` — он не должен ломать генерацию следующих.
@@ -344,7 +347,7 @@ tests/                      # mirrors src/tax_dom
 
 ---
 
-## Работа с БД (SQLAlchemy 2.0 + Alembic)
+## Работа с БД (SQLAlchemy 2.1 + Alembic)
 - Стиль 2.0: `Mapped[...]`, `mapped_column`, `select()`/`update()`. Legacy
   `session.query()` не используем.
 - **Синхронный стек:** `create_engine` + `psycopg` 3, `Session`,
