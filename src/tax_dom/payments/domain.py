@@ -3,6 +3,7 @@
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
 
@@ -29,8 +30,28 @@ class Settlement:
     """Money movement of an accepted request: the debit equals the sum of the credits."""
 
     payer: Firm
+    payee_ids: Mapping[UUID, int]
     total_cents: int
     credits_cents: Mapping[UUID, int]
+
+
+@dataclass(frozen=True, slots=True)
+class Payment:
+    id: int
+    payee_firm_uuid: UUID
+    amount_cents: int
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
+class BulkPayment:
+    """An applied request; payments keep the order of the request."""
+
+    id: int
+    created_at: datetime
+    payer_firm_uuid: UUID
+    total_cents: int
+    payments: tuple[Payment, ...]
 
 
 def settle(command: CreateBulkPaymentCommand, firms: Iterable[Firm]) -> Settlement:
@@ -59,7 +80,7 @@ def settle(command: CreateBulkPaymentCommand, firms: Iterable[Firm]) -> Settleme
         )
 
     payer = firms_by_uuid[payer_uuid]
-    total_cents = credits_cents.total()
+    total_cents = command.total_cents
     if payer.balance_cents < total_cents:
         # The balance itself is left out: error bodies tend to end up in third-party logs.
         raise RequestDeniedError(
@@ -67,4 +88,9 @@ def settle(command: CreateBulkPaymentCommand, firms: Iterable[Firm]) -> Settleme
             message="The balance does not cover all payments of the request.",
             details={"required_amount": format_amount(total_cents)},
         )
-    return Settlement(payer=payer, total_cents=total_cents, credits_cents=credits_cents)
+    return Settlement(
+        payer=payer,
+        payee_ids={uuid: firms_by_uuid[uuid].id for uuid in credits_cents},
+        total_cents=total_cents,
+        credits_cents=credits_cents,
+    )

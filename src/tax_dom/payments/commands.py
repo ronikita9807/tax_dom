@@ -83,3 +83,7 @@ class CreateBulkPaymentCommand(BaseModel):
         Field(min_length=1, max_length=MAX_PAYMENTS),
         BeforeValidator(_within_payment_limit),
     ]
+
+    @property
+    def total_cents(self) -> int:
+        return sum(payment.amount_cents for payment in self.payments)

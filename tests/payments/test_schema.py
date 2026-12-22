@@ -11,7 +11,7 @@ BULK_PAYMENT_ID = 1_000_000
 
 
 @pytest.fixture
-def db(connection: Connection) -> Connection:
+def rows(connection: Connection) -> Connection:
     """Two firms (1 pays, 2 receives) and one applied bulk payment with an idempotency key."""
     connection.execute(
         text(
@@ -93,14 +93,14 @@ def db(connection: Connection) -> Connection:
     ],
 )
 def test_broken_invariant_is_rejected_by_database(
-    db: Connection, statement: str, constraint: str
+    rows: Connection, statement: str, constraint: str
 ) -> None:
     with pytest.raises(IntegrityError, match=constraint):
-        db.execute(text(statement))
+        rows.execute(text(statement))
 
 
-def test_same_idempotency_key_of_another_firm_is_accepted(db: Connection) -> None:
-    db.execute(
+def test_same_idempotency_key_of_another_firm_is_accepted(rows: Connection) -> None:
+    rows.execute(
         text(
             "INSERT INTO bulk_payments (payer_firm_id, total_cents, idempotency_key, request_hash) "
             "VALUES (2, 100, 'key', repeat('a', 64))"
@@ -108,14 +108,14 @@ def test_same_idempotency_key_of_another_firm_is_accepted(db: Connection) -> Non
     )
 
 
-def test_repeated_requests_without_idempotency_key_are_accepted(db: Connection) -> None:
-    db.execute(
+def test_repeated_requests_without_idempotency_key_are_accepted(rows: Connection) -> None:
+    rows.execute(
         text("INSERT INTO bulk_payments (payer_firm_id, total_cents) VALUES (1, 100), (1, 100)")
     )
 
 
-def test_balance_above_32_bits_is_stored(db: Connection) -> None:
-    db.execute(text("UPDATE firms SET balance_cents = 5000000000 WHERE id = 1"))
+def test_balance_above_32_bits_is_stored(rows: Connection) -> None:
+    rows.execute(text("UPDATE firms SET balance_cents = 5000000000 WHERE id = 1"))
 
-    balance = db.execute(text("SELECT balance_cents FROM firms WHERE id = 1")).scalar_one()
+    balance = rows.execute(text("SELECT balance_cents FROM firms WHERE id = 1")).scalar_one()
     assert balance == 5_000_000_000

@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Connection, NullPool, create_engine
+from sqlalchemy import Connection, Engine, NullPool, create_engine, text
 from testcontainers.community.postgres import PostgresContainer
 from testcontainers.core.config import testcontainers_config
 
@@ -47,3 +47,14 @@ def connection(database_url: str) -> Iterator[Connection]:
     """A connection whose changes are rolled back after the test."""
     with create_engine(database_url, poolclass=NullPool).connect() as connection:
         yield connection
+
+
+@pytest.fixture
+def engine(database_url: str) -> Iterator[Engine]:
+    """An engine for tests that commit; all tables are emptied afterwards."""
+    engine = create_engine(database_url, poolclass=NullPool)
+    yield engine
+    with engine.begin() as connection:
+        connection.execute(
+            text("TRUNCATE firms, bulk_payments, payments, api_keys RESTART IDENTITY")
+        )
