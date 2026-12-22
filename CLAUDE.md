@@ -165,9 +165,13 @@ Python 3.14, `uv`, src-layout (`src/tax_dom/`). Модульная гексаг�
 - `docker compose up` поднимает Postgres, один раз применяет миграции, создаёт демо-данные
   и стартует API.
   Миграции — отдельный шаг, а не старт приложения: инстансов несколько.
-- Сид трёх фирм и демо-ключей — отдельная команда, compose вызывает её сам. Повторный
+- Миграции и сид выполняет одноразовый сервис `setup`, API ждёт его завершения.
+- Сид трёх фирм и демо-ключей — `python -m tax_dom.seed`, compose вызывает его сам. Повторный
   запуск не сбрасывает балансы.
-- GitHub Actions на каждый push: `ruff`, `pyright`, `mypy`, `pytest`.
+- Сид пропускает только ту же фирму (конфликт по `uuid`), а ключ привязывает к `id` из БД.
+  Занятый чужой фирмой `id` — ошибка и откат: публичный демо-ключ не должен открыть чужой
+  баланс.
+- GitHub Actions на каждый push: `ruff`, `pyright`, `mypy`, `pytest`, запуск через compose.
 
 ### Логирование
 Одна строка на разобранный запрос, **включая сбои** (`failed`): исход, `error_code`, UUID плательщика, число платежей, общая сумма.
@@ -189,8 +193,8 @@ SQLAlchemy: вторая повторяет весь SQL.
 | 5 | `POST /bulk-payments`: блокировки, транзакция, 201/422/503, лог исхода | `feat/bulk-payment-endpoint` | готово |
 | 6 | Тесты конкуренции | `test/concurrency` | готово |
 | 7 | API-ключ | `feat/api-key-auth` | готово |
-| 8 | Идемпотентность | `feat/idempotency-key` | на ревью |
-| 9 | `/health`, Docker Compose, сид, GitHub Actions | — | |
+| 8 | Идемпотентность; разделение тестов на unit и integration | `feat/idempotency-key`, `test/split-unit-and-integration` | готово |
+| 9 | `/health`, Docker Compose, сид, GitHub Actions | `feat/run-with-docker` | на ревью |
 | 10 | README: решение, запуск, проверка | `main` | |
 | 11 | Экспорт AI-логов | `main` | |
 
@@ -257,6 +261,9 @@ SQLAlchemy: вторая повторяет весь SQL.
   реализация. Сессию `613ec6a5-…` **не** прикладываем: она о другом.
 - `6ac55f0e-8fdf-45ba-851a-b5c7d83aeb79.jsonl` — ревью веток и правки по нему.
 - `9c1f97b5-adb1-4b16-93f7-60764813b61d.jsonl` — ревью этапа 8.
+- `2fc1a5c3-81eb-4ef7-8d35-f93a2c501cec.jsonl`,
+  `4a4a1aa7-bd99-4613-a17e-42aaad915383.jsonl`,
+  `0e4be573-2024-41be-9ff9-c82df2bc3d2f.jsonl` — добавлены по решению пользователя.
 
 Репозиторий для сдачи — приватный, с доступом для TaxDome: в логах есть личные данные.
 
@@ -352,6 +359,8 @@ src/tax_dom/
     db.py                   # engine, sessionmaker, Base, naming convention
     dependencies.py         # get_session (yield), get_settings
     settings.py             # pydantic-settings Settings
+    health.py               # GET /health
+  seed.py                   # demo firms and keys: python -m tax_dom.seed
   main.py                   # create_app(): lifespan, routers, exception handlers
 migrations/                 # Alembic
 tests/
