@@ -8,8 +8,8 @@ from tax_dom.payments.commands import CreateBulkPaymentCommand
 from tax_dom.payments.domain import Firm
 from tax_dom.payments.service import BulkPaymentsService
 from tax_dom.shared.exceptions import PermissionDeniedError, RequestDeniedError
-from tests.payments.fakes import FakePaymentsRepository, FakeTransactionManager
-from tests.payments.sample import LOPEZ, NAIR, bulk_payment, payment
+from tests.sample import LOPEZ, NAIR, bulk_payment, payment
+from tests.unit.payments.fakes import FakePaymentsRepository, FakeTransactionManager
 
 FIRMS = (Firm(1, UUID(LOPEZ), 50_000), Firm(2, UUID(NAIR), 0))
 

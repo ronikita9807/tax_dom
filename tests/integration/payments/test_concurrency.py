@@ -11,8 +11,8 @@ from sqlalchemy import Engine, text
 
 from tax_dom.main import create_app
 from tax_dom.shared.settings import Settings
-from tests.payments.database import count_rows, read_balances, wait_for_blocked_queries
-from tests.payments.sample import BALANCES, LOPEZ, NAIR, PINECREST, bulk_payment, pay, payment
+from tests.integration.helpers import count_rows, pay, read_balances, wait_for_blocked_queries
+from tests.sample import BALANCES, LOPEZ, NAIR, PINECREST, bulk_payment, payment
 
 
 @pytest.fixture

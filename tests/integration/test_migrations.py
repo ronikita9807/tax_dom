@@ -5,7 +5,7 @@ from alembic import command
 from sqlalchemy import NullPool, create_engine, inspect, make_url, text
 from testcontainers.community.postgres import PostgresContainer
 
-from tests.conftest import build_alembic_config
+from tests.integration.conftest import build_alembic_config
 
 
 @pytest.fixture

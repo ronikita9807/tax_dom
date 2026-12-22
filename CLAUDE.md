@@ -354,7 +354,9 @@ src/tax_dom/
     settings.py             # pydantic-settings Settings
   main.py                   # create_app(): lifespan, routers, exception handlers
 migrations/                 # Alembic
-tests/                      # mirrors src/tax_dom
+tests/
+  unit/                     # no database, fakes instead of ports
+  integration/              # real PostgreSQL, seeded by helpers.seed_firms()
 ```
 
 Правила зависимостей (нарушение = ошибка ревью):
@@ -495,6 +497,11 @@ tests/                      # mirrors src/tax_dom
   контракт ошибок, нетривиальная логика, конкурентные сценарии.
   **Не пишем** тесты ради покрытия: геттеры, валидация Pydantic «из коробки»,
   мапперы без логики, один сценарий на каждом слое.
+- **Две папки:**
+  - `tests/unit` — без БД и Docker, вместо портов фейки (`uv run pytest tests/unit`);
+  - `tests/integration` — настоящий Postgres в контейнере, миграции и всё приложение
+    (`uv run pytest tests/integration`). Таблицы заполняет `seed_firms()` из
+    `tests/integration/helpers.py`, после теста фикстура `engine` их очищает.
 - Чистые функции — unit-тесты без БД. SQL — на **реальном Postgres** (testcontainers),
   не на SQLite. API — `TestClient` + `app.dependency_overrides`.
 - Тест на гонку проверяем намеренной поломкой кода (убрать `FOR UPDATE`, `ORDER BY`): он
@@ -503,7 +510,7 @@ tests/                      # mirrors src/tax_dom
   остальные рассчитывают на пустые.
 - Конкурентность проверяется параллельными запросами через отдельные
   соединения/сессии, а не одну сессию.
-- Сервис без БД — через фейки, реализующие порты (`tests/<domain>/fakes.py`), а не
+- Сервис без БД — через фейки, реализующие порты (`tests/unit/<domain>/fakes.py`), а не
   глубокие `Mock()`-цепочки.
 - **Обязательные сценарии:**
   - пример из задания: 201 и точные балансы трёх фирм;

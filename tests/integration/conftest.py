@@ -10,7 +10,7 @@ from testcontainers.core.config import testcontainers_config
 
 from tax_dom.shared.settings import Settings
 
-PYPROJECT = Path(__file__).parent.parent / "pyproject.toml"
+PYPROJECT = Path(__file__).parents[2] / "pyproject.toml"
 
 # The cleanup container (Ryuk) fails at random: testcontainers may ask for its port before Docker
 # has published it. The fixture below removes the database itself; only a killed run leaks it.
