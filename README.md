@@ -9,10 +9,37 @@ payment is applied, or none is.
 > - [x] Application skeleton: settings, connection pool, uniform error responses
 > - [x] Database schema and migration
 > - [x] Request validation and the rules that accept or deny a request
-> - [ ] `POST /bulk-payments`: row locks, transaction, concurrency tests
+> - [x] `POST /bulk-payments`: row locks and a single transaction
+> - [ ] Concurrency tests
 > - [ ] API keys
 > - [ ] Idempotency key
 > - [ ] Docker Compose, demo data, health check, CI
+
+## Approach
+
+`POST /bulk-payments` does everything in one short database transaction:
+
+1. Validate the body and convert the amounts to integer cents. No transaction is open yet.
+2. Lock the payer and all payees with one `SELECT ... ORDER BY id FOR UPDATE`.
+3. Apply the rules to the locked rows: no payment to itself, all firms exist, the balance covers
+   the total. If any rule fails, roll back and answer 422.
+4. Change the balances, store the payments, commit, and only then answer 201.
+
+The locks live in the database, so this holds for any number of server instances. Two requests
+cannot spend the same money, because the second one waits and then reads the new balance. They do
+not deadlock either, because every request locks firms in the same order. The price is that
+simultaneous payments to one popular firm wait for each other.
+
+**Why not a conditional update?** `UPDATE ... SET balance = balance - x WHERE balance >= x` also
+prevents double spending, and it would be enough if we only debited the payer. But the same
+transaction credits the payees, and every `UPDATE` keeps its row locked until the commit. If A pays
+B while B pays A, each request would lock its own payer first and then wait for the other one: a
+deadlock. The rows have to be locked in a common order anyway, and once they are, a plain check is
+enough. `CHECK (balance_cents >= 0)` remains as the last line of defence.
+
+The code is split into thin layers: the rules (`domain.py`) are pure functions, the service owns
+the transaction, and SQL is isolated in `infra/`. That is a lot of structure for one endpoint, but
+the rules can be tested without a database and the locking code can be reviewed in one place.
 
 ## Assumptions
 
@@ -56,6 +83,12 @@ payment is applied, or none is.
   length is now checked first.
 - **Two statuses for a malformed body.** The framework answers 400 to some unparsable bodies and
   422 to others. We always answer 422.
+- **"Nothing was applied" is not always true.** If the connection drops during `COMMIT`, nobody
+  knows whether it succeeded. A 503 therefore says either `database_busy` (rolled back, safe to
+  repeat) or `database_unavailable` (outcome unknown).
+- **`now()` is the start of the transaction.** A request that waited for a lock was recorded as
+  earlier than the payment it had waited for. `created_at` now uses `clock_timestamp()`, taken
+  while the firms are locked, so it follows the real order of transfers.
 
 ## Possible improvements
 

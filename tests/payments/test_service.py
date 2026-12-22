@@ -1,0 +1,62 @@
+import logging
+from collections.abc import Collection
+from uuid import UUID
+
+import pytest
+
+from tax_dom.payments.commands import CreateBulkPaymentCommand
+from tax_dom.payments.domain import Firm
+from tax_dom.payments.service import BulkPaymentsService
+from tax_dom.shared.exceptions import RequestDeniedError
+from tests.payments.fakes import FakePaymentsRepository, FakeTransactionManager
+from tests.payments.sample import LOPEZ, NAIR, bulk_payment, payment
+
+FIRMS = (Firm(1, UUID(LOPEZ), 50_000), Firm(2, UUID(NAIR), 0))
+
+
+def test_accepted_request_is_committed_and_logged_without_descriptions(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transactions = FakeTransactionManager()
+    repository = FakePaymentsRepository(FIRMS, transactions)
+    command = CreateBulkPaymentCommand.model_validate(
+        bulk_payment(LOPEZ, payment(NAIR, "500", "client John Doe"))
+    )
+
+    with caplog.at_level(logging.INFO):
+        result = BulkPaymentsService(repository, transactions).create(command)
+
+    assert result.total_amount == "500.00"
+    assert transactions.outcome == "committed"
+    assert caplog.messages == [f"bulk payment applied id=1 payer={LOPEZ} payments=1 total=500.00"]
+
+
+def test_denied_request_is_rolled_back_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    transactions = FakeTransactionManager()
+    repository = FakePaymentsRepository(FIRMS, transactions)
+    command = CreateBulkPaymentCommand.model_validate(bulk_payment(LOPEZ, payment(NAIR, "500.01")))
+
+    with caplog.at_level(logging.INFO), pytest.raises(RequestDeniedError):
+        BulkPaymentsService(repository, transactions).create(command)
+
+    assert repository.applied == []
+    assert transactions.outcome == "rolled back"
+    assert caplog.messages == [
+        f"bulk payment denied error_code=insufficient_funds payer={LOPEZ} payments=1 total=500.01"
+    ]
+
+
+def test_unexpected_failure_is_logged_with_payer_and_total(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class BrokenRepository(FakePaymentsRepository):
+        def lock_firms(self, uuids: Collection[UUID]) -> list[Firm]:
+            raise ConnectionError
+
+    transactions = FakeTransactionManager()
+    command = CreateBulkPaymentCommand.model_validate(bulk_payment(LOPEZ, payment(NAIR, "500")))
+
+    with caplog.at_level(logging.INFO), pytest.raises(ConnectionError):
+        BulkPaymentsService(BrokenRepository(FIRMS, transactions), transactions).create(command)
+
+    assert caplog.messages == [f"bulk payment failed payer={LOPEZ} payments=1 total=500.00"]

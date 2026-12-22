@@ -1,3 +1,5 @@
+import time
+
 import pytest
 from anyio.to_thread import current_default_thread_limiter
 from fastapi.testclient import TestClient
@@ -49,3 +51,37 @@ def test_handler_threads_do_not_exceed_connection_pool(database_url: str) -> Non
         response = client.get("/probe")
 
     assert response.json() == 4
+
+
+def test_idle_transaction_timeout_returns_503(database_url: str) -> None:
+    app = create_app(
+        Settings.model_validate(
+            {"database_url": database_url, "db_idle_in_transaction_timeout_ms": 50}
+        )
+    )
+
+    @app.get("/probe")
+    def probe(session: SessionDep) -> None:  # pyright: ignore[reportUnusedFunction] - route
+        session.execute(text("SELECT 1"))
+        time.sleep(0.3)
+        session.execute(text("SELECT 1"))
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/probe")
+
+    assert response.status_code == 503
+    assert response.json()["error_code"] == "database_busy"
+
+
+def test_bug_in_a_query_stays_500(settings: Settings) -> None:
+    app = create_app(settings)
+
+    @app.get("/probe")
+    def probe(session: SessionDep) -> None:  # pyright: ignore[reportUnusedFunction] - route
+        session.execute(text("SELECT 1 / 0"))
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/probe")
+
+    assert response.status_code == 500
+    assert response.json()["error_code"] == "internal_error"
