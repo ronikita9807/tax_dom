@@ -17,9 +17,10 @@ payment is applied, or none is.
 
 ## Approach
 
-`POST /bulk-payments` does everything in one short database transaction:
+The API key is checked first, in a short read-only transaction of its own. Then
+`POST /bulk-payments` moves the money in one short database transaction:
 
-1. Validate the body and convert the amounts to integer cents. No transaction is open yet.
+1. Validate the body and convert the amounts to integer cents. No transaction is open at this point.
 2. Lock the payer and all payees with one `SELECT ... ORDER BY id FOR UPDATE`.
 3. Apply the rules to the locked rows: no payment to itself, all firms exist, the balance covers
    the total. If any rule fails, roll back and answer 422.
@@ -50,6 +51,9 @@ the rules can be tested without a database and the locking code can be reviewed 
 - The brief does not mention access control. Moving money for anyone who knows a firm's UUID
   felt wrong, so each firm has its own API key (`X-API-Key` header) and can only pay from its own
   balance. A missing or unknown key gives 401, a key of another firm gives 403.
+  The key is checked before the fields of the body, so a stranger learns nothing about the format.
+  Only a body that is not valid JSON gives 422 even without a key, because the framework parses
+  JSON first.
 - The brief sets no limit on the number of payments. We accept up to 1000 per request, so that
   a single request cannot hold locks on many firms for long.
 - An amount has at most 12 digits before the decimal point, so the total of the largest request

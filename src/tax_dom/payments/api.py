@@ -45,6 +45,9 @@ def create_bulk_payment(
 
     On **201** the money has already moved: the payer is debited and every payee is credited.
 
+    On **401** (`invalid_api_key`) the key is missing or unknown; on **403**
+    (`payer_is_not_caller`) it belongs to a firm other than the payer. Nothing has changed.
+
     On **422** nothing has changed; `error_code` tells why:
     - `invalid_request`: the body is malformed;
     - `self_payment`: the payer is also a payee;
