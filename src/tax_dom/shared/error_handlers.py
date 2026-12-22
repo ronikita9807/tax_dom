@@ -55,19 +55,30 @@ def _handle_invalid_request(_: Request, exc: RequestValidationError) -> JSONResp
         {"location": list(error["loc"]), "type": error["type"], "message": error["msg"]}
         for error in exc.errors()
     ]
+    return _malformed_request_response({"errors": errors})
+
+
+def _malformed_request_response(details: Mapping[str, object] | None = None) -> JSONResponse:
     return _error_response(
         HTTPStatus.UNPROCESSABLE_ENTITY,
         error_code="invalid_request",
         message="The request is malformed.",
-        details={"errors": errors},
+        details=details,
     )
 
 
 def _handle_http_exception(_: Request, exc: HTTPException) -> JSONResponse:
     """Cover errors raised by the framework itself, such as 404 and 405."""
-    status = HTTPStatus(exc.status_code)
+    if exc.status_code == HTTPStatus.BAD_REQUEST:
+        # FastAPI answers 400 to some unparsable bodies (such as invalid UTF-8) and 422 to
+        # others; our contract has a single status for a malformed request.
+        return _malformed_request_response()
+    is_standard = exc.status_code in HTTPStatus
     return _error_response(
-        status, error_code=status.name.lower(), message=str(exc.detail), headers=exc.headers
+        exc.status_code,
+        error_code=HTTPStatus(exc.status_code).name.lower() if is_standard else "http_error",
+        message=str(exc.detail),
+        headers=exc.headers,
     )
 
 
