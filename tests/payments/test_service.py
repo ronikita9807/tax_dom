@@ -81,3 +81,18 @@ def test_payment_from_another_firm_is_denied_before_locking(
         f"bulk payment denied error_code=payer_is_not_caller caller={NAIR} "
         f"payer={LOPEZ} payments=1 total=1.00"
     ]
+
+
+def test_repeated_request_is_logged_as_repeated(caplog: pytest.LogCaptureFixture) -> None:
+    transactions = FakeTransactionManager()
+    repository = FakePaymentsRepository(FIRMS, transactions)
+    service = BulkPaymentsService(repository, transactions)
+    command = CreateBulkPaymentCommand.model_validate(bulk_payment(LOPEZ, payment(NAIR, "1")))
+    first = service.create(command, caller_firm_uuid=UUID(LOPEZ), idempotency_key="key")
+
+    with caplog.at_level(logging.INFO):
+        second = service.create(command, caller_firm_uuid=UUID(LOPEZ), idempotency_key="key")
+
+    assert second == first
+    assert len(repository.applied) == 1
+    assert caplog.messages == [f"bulk payment repeated id=1 payer={LOPEZ} payments=1 total=1.00"]

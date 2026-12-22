@@ -31,7 +31,9 @@ SAMPLE_REQUEST = bulk_payment(
 )
 
 
-def pay(client: TestClient, request: dict[str, Any]) -> Response:
+def pay(client: TestClient, request: dict[str, Any], key: str | None = None) -> Response:
     """Send the request with the API key of its payer."""
     headers = {"X-API-Key": API_KEYS[request["payer_firm_uuid"]]}
+    if key is not None:
+        headers["Idempotency-Key"] = key
     return client.post("/bulk-payments", json=request, headers=headers)

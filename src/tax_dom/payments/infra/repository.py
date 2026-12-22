@@ -5,7 +5,14 @@ from sqlalchemy import BigInteger, Integer, column, insert, select, update, valu
 from sqlalchemy.orm import Session
 
 from tax_dom.payments.commands import CreateBulkPaymentCommand
-from tax_dom.payments.domain import BulkPayment, Firm, Payment, Settlement
+from tax_dom.payments.domain import (
+    AppliedRequest,
+    BulkPayment,
+    Firm,
+    Idempotency,
+    Payment,
+    Settlement,
+)
 from tax_dom.payments.infra.orm import BulkPaymentRow, FirmRow, PaymentRow
 
 
@@ -25,11 +32,62 @@ class PostgreSQLPaymentsRepository:
             Firm(id=row.id, uuid=UUID(row.uuid), balance_cents=row.balance_cents) for row in rows
         ]
 
-    def apply(self, command: CreateBulkPaymentCommand, settlement: Settlement) -> BulkPayment:
+    def find_applied(self, payer_uuid: UUID, idempotency_key: str) -> AppliedRequest | None:
+        row = self._session.execute(
+            select(
+                BulkPaymentRow.id,
+                BulkPaymentRow.created_at,
+                BulkPaymentRow.total_cents,
+                BulkPaymentRow.request_hash,
+            )
+            .join(FirmRow, FirmRow.id == BulkPaymentRow.payer_firm_id)
+            .where(
+                FirmRow.uuid == str(payer_uuid), BulkPaymentRow.idempotency_key == idempotency_key
+            )
+        ).one_or_none()
+        # A CHECK guarantees the hash next to every key; the type cannot express it.
+        if row is None or row.request_hash is None:
+            return None
+        payments = self._session.execute(
+            select(PaymentRow.id, FirmRow.uuid, PaymentRow.amount_cents, PaymentRow.description)
+            .join(FirmRow, FirmRow.id == PaymentRow.payee_firm_id)
+            .where(PaymentRow.bulk_payment_id == row.id)
+            .order_by(PaymentRow.position)
+        )
+        return AppliedRequest(
+            request_hash=row.request_hash,
+            bulk_payment=BulkPayment(
+                id=row.id,
+                created_at=row.created_at,
+                payer_firm_uuid=payer_uuid,
+                total_cents=row.total_cents,
+                payments=tuple(
+                    Payment(
+                        id=payment.id,
+                        payee_firm_uuid=UUID(payment.uuid),
+                        amount_cents=payment.amount_cents,
+                        description=payment.description,
+                    )
+                    for payment in payments
+                ),
+            ),
+        )
+
+    def apply(
+        self,
+        command: CreateBulkPaymentCommand,
+        settlement: Settlement,
+        idempotency: Idempotency | None,
+    ) -> BulkPayment:
         self._change_balances(settlement)
         bulk_payment = self._session.execute(
             insert(BulkPaymentRow)
-            .values(payer_firm_id=settlement.payer.id, total_cents=settlement.total_cents)
+            .values(
+                payer_firm_id=settlement.payer.id,
+                total_cents=settlement.total_cents,
+                idempotency_key=idempotency.key if idempotency else None,
+                request_hash=idempotency.request_hash if idempotency else None,
+            )
             .returning(BulkPaymentRow.id, BulkPaymentRow.created_at)
         ).one()
         payment_ids = self._insert_payments(command, settlement, bulk_payment.id)

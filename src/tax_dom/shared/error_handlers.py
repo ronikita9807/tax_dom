@@ -138,7 +138,8 @@ def _handle_database_failure(_: Request, exc: DBAPIError | PoolTimeoutError) -> 
     return _error_response(
         HTTPStatus.SERVICE_UNAVAILABLE,
         error_code="database_unavailable",
-        message="The database is unavailable. It is unknown whether the request was applied.",
+        message="The database is unavailable. It is unknown whether the request was applied: "
+        "repeating it is safe only with the same Idempotency-Key.",
     )
 
 
