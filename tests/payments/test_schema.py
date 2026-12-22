@@ -24,7 +24,7 @@ def db(connection: Connection) -> Connection:
         text(
             "INSERT INTO bulk_payments "
             "(id, payer_firm_id, total_cents, idempotency_key, request_hash) "
-            "VALUES (:id, 1, 100, 'key', 'hash')"
+            "VALUES (:id, 1, 100, 'key', repeat('a', 64))"
         ),
         {"id": BULK_PAYMENT_ID},
     )
@@ -57,8 +57,24 @@ def db(connection: Connection) -> Connection:
         ),
         (
             "INSERT INTO bulk_payments (payer_firm_id, total_cents, idempotency_key, request_hash) "
-            "VALUES (1, 100, 'key', 'other')",
+            "VALUES (1, 100, 'key', repeat('b', 64))",
             "uq_bulk_payments_payer_firm_id_idempotency_key",
+        ),
+        (
+            "UPDATE bulk_payments SET idempotency_key = ''",
+            "ck_bulk_payments_idempotency_key_length",
+        ),
+        (
+            "UPDATE bulk_payments SET idempotency_key = repeat('k', 256)",
+            "ck_bulk_payments_idempotency_key_length",
+        ),
+        (
+            "UPDATE bulk_payments SET request_hash = 'junk'",
+            "ck_bulk_payments_request_hash_is_sha256",
+        ),
+        (
+            "UPDATE payments SET payer_firm_id = 2, payee_firm_id = 1",
+            "fk_payments_bulk_payment_id_payer_firm_id_bulk_payments",
         ),
         ("UPDATE payments SET amount_cents = 0", "ck_payments_amount_positive"),
         ("UPDATE payments SET payee_firm_id = 1", "ck_payments_payer_is_not_payee"),
@@ -87,7 +103,7 @@ def test_same_idempotency_key_of_another_firm_is_accepted(db: Connection) -> Non
     db.execute(
         text(
             "INSERT INTO bulk_payments (payer_firm_id, total_cents, idempotency_key, request_hash) "
-            "VALUES (2, 100, 'key', 'hash')"
+            "VALUES (2, 100, 'key', repeat('a', 64))"
         )
     )
 

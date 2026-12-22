@@ -5,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Identity,
     Text,
     UniqueConstraint,
@@ -39,10 +40,16 @@ class BulkPaymentRow(Base):
     __table_args__ = (
         # NULL keys are distinct, so requests without a key never conflict.
         UniqueConstraint("payer_firm_id", "idempotency_key"),
+        # Redundant on its own: the target of the composite foreign key in payments.
+        UniqueConstraint("id", "payer_firm_id"),
         CheckConstraint("total_cents > 0", name="total_positive"),
         CheckConstraint(
             "(idempotency_key IS NULL) = (request_hash IS NULL)", name="key_with_request_hash"
         ),
+        CheckConstraint(
+            "char_length(idempotency_key) BETWEEN 1 AND 255", name="idempotency_key_length"
+        ),
+        CheckConstraint("request_hash ~ '^[0-9a-f]{64}$'", name="request_hash_is_sha256"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
@@ -58,13 +65,18 @@ class PaymentRow(Base):
     __table_args__ = (
         # Keeps the order of the request and serves as the index for reading it back.
         UniqueConstraint("bulk_payment_id", "position"),
+        # The payer of a payment is always the payer of its request.
+        ForeignKeyConstraint(
+            ["bulk_payment_id", "payer_firm_id"],
+            ["bulk_payments.id", "bulk_payments.payer_firm_id"],
+        ),
         CheckConstraint("amount_cents > 0", name="amount_positive"),
         CheckConstraint("payer_firm_id <> payee_firm_id", name="payer_is_not_payee"),
         CheckConstraint("position >= 0", name="position_not_negative"),
     )
 
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
-    bulk_payment_id: Mapped[int] = mapped_column(ForeignKey("bulk_payments.id"))
+    bulk_payment_id: Mapped[int]
     position: Mapped[int]
     payer_firm_id: Mapped[int] = mapped_column(ForeignKey("firms.id"))
     payee_firm_id: Mapped[int] = mapped_column(ForeignKey("firms.id"))

@@ -57,11 +57,20 @@ def upgrade() -> None:
             "(idempotency_key IS NULL) = (request_hash IS NULL)",
             name=op.f("ck_bulk_payments_key_with_request_hash"),
         ),
+        sa.CheckConstraint(
+            "char_length(idempotency_key) BETWEEN 1 AND 255",
+            name=op.f("ck_bulk_payments_idempotency_key_length"),
+        ),
+        sa.CheckConstraint(
+            "request_hash ~ '^[0-9a-f]{64}$'",
+            name=op.f("ck_bulk_payments_request_hash_is_sha256"),
+        ),
         sa.CheckConstraint("total_cents > 0", name=op.f("ck_bulk_payments_total_positive")),
         sa.ForeignKeyConstraint(
             ["payer_firm_id"], ["firms.id"], name=op.f("fk_bulk_payments_payer_firm_id_firms")
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_bulk_payments")),
+        sa.UniqueConstraint("id", "payer_firm_id", name=op.f("uq_bulk_payments_id_payer_firm_id")),
         sa.UniqueConstraint(
             "payer_firm_id",
             "idempotency_key",
@@ -83,9 +92,9 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint("position >= 0", name=op.f("ck_payments_position_not_negative")),
         sa.ForeignKeyConstraint(
-            ["bulk_payment_id"],
-            ["bulk_payments.id"],
-            name=op.f("fk_payments_bulk_payment_id_bulk_payments"),
+            ["bulk_payment_id", "payer_firm_id"],
+            ["bulk_payments.id", "bulk_payments.payer_firm_id"],
+            name=op.f("fk_payments_bulk_payment_id_payer_firm_id_bulk_payments"),
         ),
         sa.ForeignKeyConstraint(
             ["payee_firm_id"], ["firms.id"], name=op.f("fk_payments_payee_firm_id_firms")
