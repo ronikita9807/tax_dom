@@ -79,6 +79,9 @@ the rules can be tested without a database and the locking code can be reviewed 
 - **"Nothing was applied" is not always true.** If the connection drops during `COMMIT`, nobody
   knows whether it succeeded. A 503 therefore says either `database_busy` (rolled back, safe to
   repeat) or `database_unavailable` (outcome unknown).
+- **`now()` is the start of the transaction.** A request that waited for a lock was recorded as
+  earlier than the payment it had waited for. `created_at` now uses `clock_timestamp()`, taken
+  while the firms are locked, so it follows the real order of transfers.
 
 ## Possible improvements
 
