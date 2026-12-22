@@ -30,6 +30,13 @@ cannot spend the same money, because the second one waits and then reads the new
 not deadlock either, because every request locks firms in the same order. The price is that
 simultaneous payments to one popular firm wait for each other.
 
+**Why not a conditional update?** `UPDATE ... SET balance = balance - x WHERE balance >= x` also
+prevents double spending, and it would be enough if we only debited the payer. But the same
+transaction credits the payees, and every `UPDATE` keeps its row locked until the commit. If A pays
+B while B pays A, each request would lock its own payer first and then wait for the other one: a
+deadlock. The rows have to be locked in a common order anyway, and once they are, a plain check is
+enough. `CHECK (balance_cents >= 0)` remains as the last line of defence.
+
 The code is split into thin layers: the rules (`domain.py`) are pure functions, the service owns
 the transaction, and SQL is isolated in `infra/`. That is a lot of structure for one endpoint, but
 the rules can be tested without a database and the locking code can be reviewed in one place.
