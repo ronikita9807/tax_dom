@@ -12,7 +12,12 @@ from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException
 
-from tax_dom.shared.exceptions import RequestDeniedError
+from tax_dom.shared.exceptions import (
+    AppError,
+    AuthenticationError,
+    PermissionDeniedError,
+    RequestDeniedError,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +42,8 @@ class ErrorDTO(BaseModel):
 
 def register_error_handlers(app: FastAPI) -> None:
     app.exception_handler(RequestDeniedError)(_handle_request_denied)
+    app.exception_handler(AuthenticationError)(_handle_unauthenticated)
+    app.exception_handler(PermissionDeniedError)(_handle_permission_denied)
     app.exception_handler(RequestValidationError)(_handle_invalid_request)
     app.exception_handler(HTTPException)(_handle_http_exception)
     app.exception_handler(PoolTimeoutError)(_handle_database_failure)
@@ -56,13 +63,29 @@ def _error_response(
     return JSONResponse(jsonable_encoder(body), status_code=status, headers=headers)
 
 
-def _handle_request_denied(_: Request, exc: RequestDeniedError) -> JSONResponse:
+def _app_error_response(
+    status: int, exc: AppError, headers: Mapping[str, str] | None = None
+) -> JSONResponse:
     return _error_response(
-        HTTPStatus.UNPROCESSABLE_ENTITY,
+        status,
         error_code=exc.error_code,
         message=exc.message,
         details=exc.details,
+        headers=headers,
     )
+
+
+def _handle_request_denied(_: Request, exc: RequestDeniedError) -> JSONResponse:
+    return _app_error_response(HTTPStatus.UNPROCESSABLE_ENTITY, exc)
+
+
+def _handle_unauthenticated(_: Request, exc: AuthenticationError) -> JSONResponse:
+    # HTTP requires a challenge with every 401.
+    return _app_error_response(HTTPStatus.UNAUTHORIZED, exc, {"WWW-Authenticate": "APIKey"})
+
+
+def _handle_permission_denied(_: Request, exc: PermissionDeniedError) -> JSONResponse:
+    return _app_error_response(HTTPStatus.FORBIDDEN, exc)
 
 
 def _handle_invalid_request(_: Request, exc: RequestValidationError) -> JSONResponse:

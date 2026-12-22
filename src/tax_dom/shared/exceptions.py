@@ -15,3 +15,11 @@ class AppError(Exception):
 
 class RequestDeniedError(AppError):
     """The request is well-formed but cannot be fulfilled; nothing was applied."""
+
+
+class AuthenticationError(AppError):
+    """The caller did not prove who it is."""
+
+
+class PermissionDeniedError(AppError):
+    """The caller is known but may not do this."""

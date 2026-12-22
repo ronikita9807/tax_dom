@@ -2,6 +2,7 @@ from http import HTTPStatus
 
 from fastapi import APIRouter
 
+from tax_dom.auth.dependencies import CallerFirmUuidDep
 from tax_dom.payments.commands import CreateBulkPaymentCommand
 from tax_dom.payments.dependencies import BulkPaymentsServiceDep
 from tax_dom.payments.dto import BulkPaymentDTO
@@ -15,6 +16,14 @@ router = APIRouter(tags=["payments"])
     summary="Pay many firms at once",
     status_code=HTTPStatus.CREATED,
     responses={
+        HTTPStatus.UNAUTHORIZED: {
+            "model": ErrorDTO,
+            "description": "The API key is missing or unknown.",
+        },
+        HTTPStatus.FORBIDDEN: {
+            "model": ErrorDTO,
+            "description": "The API key belongs to a firm other than the payer.",
+        },
         HTTPStatus.UNPROCESSABLE_ENTITY: {
             "model": ErrorDTO,
             "description": "Denied: nothing was applied.",
@@ -26,9 +35,13 @@ router = APIRouter(tags=["payments"])
     },
 )
 def create_bulk_payment(
-    command: CreateBulkPaymentCommand, service: BulkPaymentsServiceDep
+    command: CreateBulkPaymentCommand,
+    caller_firm_uuid: CallerFirmUuidDep,
+    service: BulkPaymentsServiceDep,
 ) -> BulkPaymentDTO:
     """Apply all payments of the request, or none of them.
+
+    The `X-API-Key` header must hold a key of the paying firm.
 
     On **201** the money has already moved: the payer is debited and every payee is credited.
 
@@ -41,4 +54,4 @@ def create_bulk_payment(
     On **503** with `database_busy` nothing was applied and the request can be repeated; with
     `database_unavailable` the outcome is unknown.
     """
-    return service.create(command)
+    return service.create(command, caller_firm_uuid=caller_firm_uuid)
