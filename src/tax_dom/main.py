@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from tax_dom.payments.api import router as payments_router
 from tax_dom.shared.db import build_engine
 from tax_dom.shared.error_handlers import register_error_handlers
+from tax_dom.shared.health import router as health_router
 from tax_dom.shared.settings import Settings, get_settings
 
 
@@ -37,4 +38,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Firm Payments", version="0.1.0", lifespan=lifespan)
     register_error_handlers(app)
     app.include_router(payments_router)
+    app.include_router(health_router)
     return app
