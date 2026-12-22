@@ -18,6 +18,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         # Handlers run in this thread pool and each needs at most one connection. With more
         # threads than connections the surplus would only wait for the pool and time out.
+        # This holds only if a handler ends its transaction before returning: FastAPI validates
+        # the response in the same pool, while the session is still open.
         current_default_thread_limiter().total_tokens = (
             app_settings.db_pool_size + app_settings.db_max_overflow
         )
