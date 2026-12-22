@@ -74,6 +74,15 @@ def test_largest_request_is_applied(client: TestClient, db: Engine) -> None:
     assert read_balances(db)[NAIR] == BALANCES[NAIR] + 1000
 
 
+def test_request_for_the_whole_balance_is_applied(client: TestClient, db: Engine) -> None:
+    request = bulk_payment(LOPEZ, payment(NAIR, "200"), payment(PINECREST, "300"))
+
+    response = client.post("/bulk-payments", json=request)
+
+    assert response.status_code == 201
+    assert read_balances(db)[LOPEZ] == 0
+
+
 @pytest.mark.parametrize(
     ("request_body", "error_code"),
     [
