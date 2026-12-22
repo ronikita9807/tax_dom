@@ -64,6 +64,8 @@ Python 3.14, `uv`, src-layout (`src/tax_dom/`). Модульная гексаг�
 - Таблица `api_keys`: FK на фирму, `UNIQUE` на хеш. Храним **только SHA-256** ключа: ключ
   случайный и длинный, поэтому медленный хеш не нужен. Ключи не логируем.
 - Реализация — одна зависимость и небольшой файл запроса, **без** портов и сервиса.
+  Зависимость отвечает «кто это» (401), сервис — «можно ли ему» (403, до блокировок).
+- 401 приходит раньше проверки полей тела: посторонний не узнаёт ничего о формате.
 - Сид создаёт демо-ключи трёх фирм. Они указаны в README вместе с готовым `curl`, чтобы
   проверяющий мог сразу отправить пример.
 
@@ -179,8 +181,8 @@ SQLAlchemy: вторая повторяет весь SQL.
 | 3 | Схема БД и миграция | `feat/database-schema` | готово |
 | 4 | Разбор запроса и правила `settle()` | `feat/payment-domain-rules` | готово |
 | 5 | `POST /bulk-payments`: блокировки, транзакция, 201/422/503, лог исхода | `feat/bulk-payment-endpoint` | готово |
-| 6 | Тесты конкуренции | `test/concurrency` | на ревью |
-| 7 | API-ключ | — | |
+| 6 | Тесты конкуренции | `test/concurrency` | готово |
+| 7 | API-ключ | `feat/api-key-auth` | на ревью |
 | 8 | Идемпотентность | — | |
 | 9 | `/health`, Docker Compose, сид, GitHub Actions | — | |
 | 10 | README: решение, запуск, проверка | `main` | |
@@ -335,6 +337,8 @@ src/tax_dom/
       repository.py         # PostgreSQL* implementation, locking
   auth/                     # API key -> firm
     orm.py                  # ApiKeyRow
+    api_keys.py             # hashing and lookup
+    dependencies.py         # X-API-Key -> uuid of the calling firm
   shared/
     exceptions.py           # domain exception hierarchy
     error_handlers.py       # exception -> HTTP mapping, the single error body

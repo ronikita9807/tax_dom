@@ -11,7 +11,7 @@ payment is applied, or none is.
 > - [x] Request validation and the rules that accept or deny a request
 > - [x] `POST /bulk-payments`: row locks and a single transaction
 > - [x] Concurrency tests
-> - [ ] API keys
+> - [x] API keys
 > - [ ] Idempotency key
 > - [ ] Docker Compose, demo data, health check, CI
 
@@ -48,7 +48,8 @@ the rules can be tested without a database and the locking code can be reviewed 
 - All balances live in our own database, so one database transaction is enough: there are no
   external payment providers to coordinate with.
 - The brief does not mention access control. Moving money for anyone who knows a firm's UUID
-  felt wrong, so each firm has its own API key and can only pay from its own balance.
+  felt wrong, so each firm has its own API key (`X-API-Key` header) and can only pay from its own
+  balance. A missing or unknown key gives 401, a key of another firm gives 403.
 - The brief sets no limit on the number of payments. We accept up to 1000 per request, so that
   a single request cannot hold locks on many firms for long.
 - An amount has at most 12 digits before the decimal point, so the total of the largest request
