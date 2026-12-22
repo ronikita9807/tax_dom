@@ -54,7 +54,11 @@ DEMO_FIRMS = (
 
 
 def seed(session: Session) -> None:
-    """Add the demo firms that are missing; existing ones keep their balances."""
+    """Add the demo firms that are missing; existing ones keep their balances.
+
+    Fails and changes nothing if another firm already has one of the ids: this is not a demo
+    database, and a public key must never open the balance of a real firm.
+    """
     with session.begin():
         session.execute(
             insert(FirmRow)
@@ -69,17 +73,23 @@ def seed(session: Session) -> None:
                     for firm in DEMO_FIRMS
                 ]
             )
-            .on_conflict_do_nothing()
+            # Only the same firm may be skipped, any other conflict is an error.
+            .on_conflict_do_nothing(index_elements=[FirmRow.uuid])
         )
+        # Not the ids above: a firm that already existed may have a different one.
+        rows = session.execute(
+            select(FirmRow.uuid, FirmRow.id).where(FirmRow.uuid.in_([f.uuid for f in DEMO_FIRMS]))
+        )
+        firm_ids = {row.uuid: row.id for row in rows}
         session.execute(
             insert(ApiKeyRow)
             .values(
                 [
-                    {"firm_id": firm.id, "key_hash": hash_api_key(firm.api_key)}
+                    {"firm_id": firm_ids[firm.uuid], "key_hash": hash_api_key(firm.api_key)}
                     for firm in DEMO_FIRMS
                 ]
             )
-            .on_conflict_do_nothing()
+            .on_conflict_do_nothing(index_elements=[ApiKeyRow.key_hash])
         )
         # Explicit ids do not advance the sequence: without this the next firm would get id 1.
         session.execute(
