@@ -286,7 +286,8 @@ Python 3.14, `uv`, src-layout (`src/tax_dom/`). Модульная гексаг�
 ```
 src/tax_dom/
   payments/
-    domain.py               # money parsing, firm/payment models, pure rules
+    money.py                # dollar strings <-> integer cents
+    domain.py               # Firm, Settlement, settle(): all rules of a request
     commands.py             # request body: frozen *Command models
     dto.py                  # response body: frozen *DTO models
     ports.py                # Protocols: repository, transaction boundary
@@ -325,7 +326,7 @@ tests/                      # mirrors src/tax_dom
 ### Соглашения об именах
 | Что | Имя | Где |
 |---|---|---|
-| Доменная модель | `Firm`, `Payment` | `domain.py` |
+| Доменная модель | `Firm`, `Settlement` | `domain.py` |
 | Вход команды | `CreateBulkPaymentCommand` | `commands.py` |
 | Ответ | `BulkPaymentDTO` | `dto.py` |
 | Порт | `PaymentsRepository(Protocol)` | `ports.py` |
