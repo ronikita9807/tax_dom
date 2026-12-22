@@ -186,3 +186,10 @@ the rules can be tested without a database and the locking code can be reviewed 
 - Issue, rotate and revoke API keys; add users and roles.
 - Keep a double-entry ledger, so that every balance can be derived from its history.
 - Add metrics, tracing, rate limiting and a limit on the size of a request body.
+
+## Two quick questions
+
+**How much time did you spend on this task?** Less than 3h: about two and a half hours, including
+the design discussion and the reviews.
+
+**How proud are you of your work?** Fairly proud.
