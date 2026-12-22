@@ -55,7 +55,10 @@ class BulkPaymentRow(Base):
     id: Mapped[int] = mapped_column(Identity(), primary_key=True)
     payer_firm_id: Mapped[int] = mapped_column(ForeignKey("firms.id"))
     total_cents: Mapped[int] = mapped_column(BigInteger)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    # Not now(): that is the start of the transaction, before it waited for the locks.
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
     idempotency_key: Mapped[str | None] = mapped_column(Text)
     request_hash: Mapped[str | None] = mapped_column(Text)
 
