@@ -5,6 +5,14 @@ payment is applied, or none is.
 
 > Work in progress. The notes below are collected while the service is being built; the
 > solution overview and run instructions will follow.
+>
+> - [x] Application skeleton: settings, connection pool, uniform error responses
+> - [x] Database schema and migration
+> - [x] Request validation and the rules that accept or deny a request
+> - [ ] `POST /bulk-payments`: row locks, transaction, concurrency tests
+> - [ ] API keys
+> - [ ] Idempotency key
+> - [ ] Docker Compose, demo data, health check, CI
 
 ## Assumptions
 
@@ -14,6 +22,11 @@ payment is applied, or none is.
   felt wrong, so each firm has its own API key and can only pay from its own balance.
 - The brief sets no limit on the number of payments. We accept up to 1000 per request, so that
   a single request cannot hold locks on many firms for long.
+- An amount has at most 12 digits before the decimal point, so the total of the largest request
+  always fits into `BIGINT`. Ambiguous spellings such as `".5"`, `"5."`, `"007"` or `"1,000"` are
+  rejected rather than guessed.
+- A description is required, may be empty and has at most 1000 characters.
+- A firm cannot pay itself.
 - The same payee may appear several times in a request, as in the sample.
 - Unknown JSON fields are ignored.
 
@@ -31,6 +44,19 @@ payment is applied, or none is.
 - **Constraints.** `NOT NULL`, `UNIQUE`, foreign keys and `CHECK`s (for example, a balance is
   never negative) make the database the last line of defence if the code has a bug.
 
+## Issues we ran into
+
+- **A pool that could stall itself.** FastAPI validates a response in the same thread pool that
+  runs the handlers, while the database session is still open. Under load, finished requests
+  could hold every connection and wait for threads that were themselves waiting for a
+  connection. Two rules prevent it: a worker has as many threads as connections, and a
+  transaction always ends before the handler returns.
+- **A small request with a huge response.** The length limit of `payments` did not stop the
+  validation of its items, so 800 KB of invalid items produced 58 MB of error messages. The
+  length is now checked first.
+- **Two statuses for a malformed body.** The framework answers 400 to some unparsable bodies and
+  422 to others. We always answer 422.
+
 ## Possible improvements
 
 - **Store denied requests.** They matter for support and auditing (who tried to pay whom, and
@@ -38,4 +64,4 @@ payment is applied, or none is.
   brief does not ask for it, so we left it out: a denied request rolls back and is only logged.
 - Issue, rotate and revoke API keys; add users and roles.
 - Keep a double-entry ledger, so that every balance can be derived from its history.
-- Add metrics, tracing and rate limiting.
+- Add metrics, tracing, rate limiting and a limit on the size of a request body.
