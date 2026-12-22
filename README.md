@@ -13,7 +13,72 @@ payment is applied, or none is.
 > - [x] Concurrency tests
 > - [x] API keys
 > - [x] Idempotency key
-> - [ ] Docker Compose, demo data, health check, CI
+> - [x] Docker Compose, demo data, health check, CI
+
+## Run
+
+You need Docker. This starts PostgreSQL, applies the migrations, adds the three firms of the brief
+and starts the API with two worker processes:
+
+```shell
+docker compose up --build
+```
+
+Then send the sample request of the brief. The only addition is the `X-API-Key` header:
+
+```shell
+curl -i http://localhost:8000/bulk-payments \
+  -H 'Content-Type: application/json' \
+  -H 'X-API-Key: demo-key-pinecrest' \
+  -d '{
+    "payer_firm_uuid": "3f1c9a2e-7b4d-4c1e-9a55-2d8e6f0b7c41",
+    "payments": [
+      {
+        "amount": "6250",
+        "payee_firm_uuid": "e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25",
+        "description": "Overflow returns, August 2026"
+      },
+      {
+        "amount": "5800.5",
+        "payee_firm_uuid": "e5f18b3c-2a9d-4c07-8e6b-1d4a7f9c3b25",
+        "description": "Amended returns, August 2026"
+      },
+      {
+        "amount": "1200.75",
+        "payee_firm_uuid": "8b2e4c71-0d3a-4f6e-b1c9-5a7d2e9f4c10",
+        "description": "Bookkeeping cleanup, 3 clients"
+      }
+    ]
+  }'
+```
+
+Check the balances:
+
+```shell
+docker compose exec db psql -U tax_dom -c 'SELECT name, balance_cents FROM firms ORDER BY id'
+```
+
+| Firm | API key |
+|---|---|
+| Pinecrest CPA Group | `demo-key-pinecrest` |
+| Lopez Bookkeeping | `demo-key-lopez` |
+| Nair Tax Services | `demo-key-nair` |
+
+- The API documentation is at <http://localhost:8000/docs>.
+- If port 8000 is taken: `API_PORT=8080 docker compose up --build`.
+- Balances survive a restart. `docker compose down -v` deletes the data and starts afresh.
+
+## Tests
+
+You need [uv](https://docs.astral.sh/uv/), and Docker for the integration tests, which start their
+own PostgreSQL:
+
+```shell
+uv run pytest tests/unit
+uv run pytest tests/integration
+```
+
+CI runs both, together with `ruff`, `pyright` and `mypy`, on every push.
 
 ## Approach
 
