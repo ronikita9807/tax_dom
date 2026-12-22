@@ -17,6 +17,20 @@ payment is applied, or none is.
 - The same payee may appear several times in a request, as in the sample.
 - Unknown JSON fields are ignored.
 
+## Differences from the schema in the brief
+
+`firms` and `payments` keep the column names of the brief. On top of that:
+
+- **`BIGINT` for money.** A 32-bit `INTEGER` overflows at about $21.5 million, which is too low
+  for the balance of a large practice.
+- **`bulk_payments` table.** One row per applied request. It ties the payments of a request
+  together and holds the optional idempotency key.
+- **`payments.bulk_payment_id` and `payments.position`.** The request a payment belongs to and
+  its place in that request.
+- **`api_keys` table.** Only a SHA-256 hash of each key is stored.
+- **Constraints.** `NOT NULL`, `UNIQUE`, foreign keys and `CHECK`s (for example, a balance is
+  never negative) make the database the last line of defence if the code has a bug.
+
 ## Possible improvements
 
 - **Store denied requests.** They matter for support and auditing (who tried to pay whom, and

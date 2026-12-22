@@ -124,18 +124,22 @@ Python 3.14, `uv`, src-layout (`src/tax_dom/`). Модульная гексаг�
 Четыре таблицы: `firms`, `payments` (имена колонок по заданию), `bulk_payments` (одна
 строка на проведённый запрос: плательщик, `total_cents`, `created_at`, ключ идемпотентности
 и хеш запроса), `api_keys`. Осознанные отличия от задания (объяснить в README):
-- `payments.bulk_payment_id` — FK, связывает платежи одного запроса.
+- `payments.bulk_payment_id` связывает платежи одного запроса. FK составной,
+  `(bulk_payment_id, payer_firm_id)`: плательщик платежа всегда совпадает с плательщиком
+  запроса.
 - `payments.position` — номер платежа в запросе, `UNIQUE (bulk_payment_id, position)`. Порядок
   хранится явно: на порядок `id` и строк `RETURNING` при пакетной вставке не полагаемся.
 - `BIGINT` вместо `INTEGER` для центов: 32 бита кончаются примерно на $21,5 млн.
 - `NOT NULL` везде, `UNIQUE (firms.uuid)`, FK из `payments` на `firms`.
 - `CHECK`: `balance_cents >= 0`, `amount_cents > 0`, `payer_firm_id <> payee_firm_id`.
-  Ещё: `firms.uuid` только в каноничной форме, ключ идемпотентности только вместе с хешем
-  запроса, `api_keys.key_hash` похож на SHA-256 (открытый ключ по ошибке не сохранить).
+  Ещё: `firms.uuid` только в каноничной форме; ключ идемпотентности — 1–255 символов и только
+  вместе с хешем запроса; `request_hash` и `api_keys.key_hash` похожи на SHA-256 (открытый
+  ключ по ошибке не сохранить).
 - `id` остаются `INTEGER`, как в задании.
 - Отдельных индексов на `payments` нет: ответ на повтор собираем по индексу
   `UNIQUE (bulk_payment_id, position)`.
-- Сид из задания вставляет явные `id` — он не должен ломать генерацию следующих.
+- Сид из задания вставляет явные `id`, они не сдвигают счётчик: после сида нужен `setval`.
+  FK в `auth/orm.py` задан строкой, поэтому сид импортирует и `payments/infra/orm.py`.
 
 ### Запуск
 - `docker compose up` поднимает Postgres, один раз применяет миграции, создаёт демо-данные
@@ -293,6 +297,7 @@ src/tax_dom/
       orm.py                # SQLAlchemy *Row models
       repository.py         # PostgreSQL* implementation, locking
   auth/                     # API key -> firm
+    orm.py                  # ApiKeyRow
   shared/
     exceptions.py           # domain exception hierarchy
     error_handlers.py       # exception -> HTTP mapping, the single error body
@@ -442,6 +447,8 @@ tests/                      # mirrors src/tax_dom
   мапперы без логики, один сценарий на каждом слое.
 - Чистые функции — unit-тесты без БД. SQL — на **реальном Postgres** (testcontainers),
   не на SQLite. API — `TestClient` + `app.dependency_overrides`.
+- Тесты, которые делают commit в общую тестовую БД, обязаны очистить за собой таблицы:
+  остальные рассчитывают на пустые.
 - Конкурентность проверяется параллельными запросами через отдельные
   соединения/сессии, а не одну сессию.
 - Сервис без БД — через фейки, реализующие порты (`tests/<domain>/fakes.py`), а не
