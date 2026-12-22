@@ -96,3 +96,16 @@ def test_repeated_request_is_logged_as_repeated(caplog: pytest.LogCaptureFixture
     assert second == first
     assert len(repository.applied) == 1
     assert caplog.messages == [f"bulk payment repeated id=1 payer={LOPEZ} payments=1 total=1.00"]
+
+
+def test_empty_idempotency_key_is_not_treated_as_missing() -> None:
+    """The API rejects it; silently dropping the protection here would be the worst outcome."""
+    transactions = FakeTransactionManager()
+    repository = FakePaymentsRepository(FIRMS, transactions)
+    service = BulkPaymentsService(repository, transactions)
+    command = CreateBulkPaymentCommand.model_validate(bulk_payment(LOPEZ, payment(NAIR, "1")))
+
+    for _ in range(2):
+        service.create(command, caller_firm_uuid=UUID(LOPEZ), idempotency_key="")
+
+    assert len(repository.applied) == 1
