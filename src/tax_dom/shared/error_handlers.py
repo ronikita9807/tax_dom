@@ -1,3 +1,4 @@
+import logging
 from collections.abc import Mapping
 from http import HTTPStatus
 
@@ -5,10 +6,22 @@ from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from psycopg import errors as pg_errors
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 from starlette.exceptions import HTTPException
 
 from tax_dom.shared.exceptions import RequestDeniedError
+
+logger = logging.getLogger(__name__)
+
+# PostgreSQL rolled the transaction back, so repeating the request is safe.
+_ROLLED_BACK_BY_DATABASE = (
+    pg_errors.LockNotAvailable,
+    pg_errors.QueryCanceled,
+    pg_errors.DeadlockDetected,
+)
 
 
 class ErrorDTO(BaseModel):
@@ -25,6 +38,8 @@ def register_error_handlers(app: FastAPI) -> None:
     app.exception_handler(RequestDeniedError)(_handle_request_denied)
     app.exception_handler(RequestValidationError)(_handle_invalid_request)
     app.exception_handler(HTTPException)(_handle_http_exception)
+    app.exception_handler(PoolTimeoutError)(_handle_database_failure)
+    app.exception_handler(OperationalError)(_handle_database_failure)
     app.exception_handler(Exception)(_handle_unexpected_error)
 
 
@@ -79,6 +94,22 @@ def _handle_http_exception(_: Request, exc: HTTPException) -> JSONResponse:
         error_code=HTTPStatus(exc.status_code).name.lower() if is_standard else "http_error",
         message=str(exc.detail),
         headers=exc.headers,
+    )
+
+
+def _handle_database_failure(_: Request, exc: OperationalError | PoolTimeoutError) -> JSONResponse:
+    logger.warning("database failure: %s", exc)
+    if isinstance(exc, PoolTimeoutError) or isinstance(exc.orig, _ROLLED_BACK_BY_DATABASE):
+        return _error_response(
+            HTTPStatus.SERVICE_UNAVAILABLE,
+            error_code="database_busy",
+            message="The service is busy. Nothing was applied, the request can be repeated.",
+        )
+    # The connection may have been lost during COMMIT, so we must not claim either outcome.
+    return _error_response(
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        error_code="database_unavailable",
+        message="The database is unavailable. It is unknown whether the request was applied.",
     )
 
 

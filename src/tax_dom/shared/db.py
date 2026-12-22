@@ -27,6 +27,8 @@ def build_engine(settings: Settings) -> Engine:
     }
     return create_engine(
         str(settings.database_url),
+        # Statement parameters contain payment descriptions: keep them out of error messages.
+        hide_parameters=True,
         pool_pre_ping=True,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
