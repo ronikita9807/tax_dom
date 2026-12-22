@@ -9,9 +9,14 @@ from sqlalchemy import Engine, text
 
 from tax_dom.main import create_app
 from tax_dom.shared.settings import Settings
-from tests.payments.database import count_rows, read_balances, wait_for_blocked_queries
-from tests.payments.sample import (
-    API_KEYS,
+from tests.integration.helpers import (
+    api_key_of,
+    count_rows,
+    pay,
+    read_balances,
+    wait_for_blocked_queries,
+)
+from tests.sample import (
     BALANCES,
     LOPEZ,
     NAIR,
@@ -19,7 +24,6 @@ from tests.payments.sample import (
     SAMPLE_REQUEST,
     UNKNOWN,
     bulk_payment,
-    pay,
     payment,
 )
 
@@ -175,7 +179,7 @@ def test_stranger_learns_nothing_about_the_body(client: TestClient) -> None:
 
 def test_api_key_of_another_firm_returns_403(client: TestClient, db: Engine) -> None:
     response = client.post(
-        "/bulk-payments", json=SAMPLE_REQUEST, headers={"X-API-Key": API_KEYS[LOPEZ]}
+        "/bulk-payments", json=SAMPLE_REQUEST, headers={"X-API-Key": api_key_of(LOPEZ)}
     )
 
     assert response.status_code == 403
