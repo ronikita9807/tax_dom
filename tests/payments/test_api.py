@@ -1,4 +1,6 @@
+import logging
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from typing import Any
 
 import pytest
@@ -7,7 +9,7 @@ from sqlalchemy import Engine, text
 
 from tax_dom.main import create_app
 from tax_dom.shared.settings import Settings
-from tests.payments.database import count_rows, read_balances
+from tests.payments.database import count_rows, read_balances, wait_for_blocked_queries
 from tests.payments.sample import (
     BALANCES,
     LOPEZ,
@@ -109,18 +111,57 @@ def test_denied_request_changes_nothing(
     assert count_rows(db, "bulk_payments") == 0
 
 
-def test_locked_firm_returns_503_and_changes_nothing(database_url: str, db: Engine) -> None:
+def test_failure_after_first_write_rolls_everything_back(settings: Settings, db: Engine) -> None:
+    # The insert into payments comes last, after the balances have been changed.
+    with db.begin() as connection:
+        connection.execute(
+            text("ALTER TABLE payments ADD CONSTRAINT test_failure CHECK (amount_cents <> 120075)")
+        )
+    try:
+        with TestClient(create_app(settings), raise_server_exceptions=False) as client:
+            response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
+    finally:
+        with db.begin() as connection:
+            connection.execute(text("ALTER TABLE payments DROP CONSTRAINT test_failure"))
+
+    assert response.status_code == 500
+    assert read_balances(db) == BALANCES
+    assert count_rows(db, "payments") == 0
+    assert count_rows(db, "bulk_payments") == 0
+
+
+def test_created_at_is_the_time_of_the_transfer_not_of_the_wait(
+    client: TestClient, db: Engine
+) -> None:
+    with ThreadPoolExecutor(1) as executor:
+        with db.begin() as other_transaction:
+            other_transaction.execute(text("SELECT id FROM firms FOR UPDATE"))
+            future = executor.submit(client.post, "/bulk-payments", json=SAMPLE_REQUEST)
+            wait_for_blocked_queries(db, 1)
+            released_at = other_transaction.execute(text("SELECT clock_timestamp()")).scalar_one()
+        response = future.result()
+
+    assert datetime.fromisoformat(response.json()["created_at"]) > released_at
+
+
+def test_locked_firm_returns_503_and_changes_nothing(
+    database_url: str, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
     settings = Settings.model_validate({"database_url": database_url, "db_lock_timeout_ms": 100})
 
     with TestClient(create_app(settings)) as client, db.begin() as other_transaction:
         other_transaction.execute(
             text("SELECT id FROM firms WHERE uuid = :uuid FOR UPDATE"), {"uuid": LOPEZ}
         )
-        response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
+        with caplog.at_level(logging.INFO, logger="tax_dom"):
+            response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
 
     assert response.status_code == 503
     assert response.json()["error_code"] == "database_busy"
     assert read_balances(db) == BALANCES
+    # The statement lists every firm of the request: it must not flood the log.
+    assert "LockNotAvailable" in caplog.text
+    assert "SELECT" not in caplog.text
 
 
 def test_unreachable_database_returns_503_with_unknown_outcome() -> None:

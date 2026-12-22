@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Collection
 from uuid import UUID
 
 import pytest
@@ -43,3 +44,19 @@ def test_denied_request_is_rolled_back_and_logged(caplog: pytest.LogCaptureFixtu
     assert caplog.messages == [
         f"bulk payment denied error_code=insufficient_funds payer={LOPEZ} payments=1 total=500.01"
     ]
+
+
+def test_unexpected_failure_is_logged_with_payer_and_total(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class BrokenRepository(FakePaymentsRepository):
+        def lock_firms(self, uuids: Collection[UUID]) -> list[Firm]:
+            raise ConnectionError
+
+    transactions = FakeTransactionManager()
+    command = CreateBulkPaymentCommand.model_validate(bulk_payment(LOPEZ, payment(NAIR, "500")))
+
+    with caplog.at_level(logging.INFO), pytest.raises(ConnectionError):
+        BulkPaymentsService(BrokenRepository(FIRMS, transactions), transactions).create(command)
+
+    assert caplog.messages == [f"bulk payment failed payer={LOPEZ} payments=1 total=500.00"]

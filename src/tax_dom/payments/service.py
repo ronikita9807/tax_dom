@@ -18,16 +18,20 @@ class BulkPaymentsService:
     def create(self, command: CreateBulkPaymentCommand) -> BulkPaymentDTO:
         """Apply all payments in one transaction or raise ``RequestDeniedError``."""
         firm_uuids = {command.payer_firm_uuid, *(p.payee_firm_uuid for p in command.payments)}
+        outcome = "failed"
         try:
             with self._transactions.begin():
                 firms = self._repository.lock_firms(firm_uuids)
                 settlement = settle(command, firms)
                 bulk_payment = self._repository.apply(command, settlement)
+            # Set after the block: only now is the transaction committed.
+            outcome = f"applied id={bulk_payment.id}"
         except RequestDeniedError as error:
-            self._log_outcome(command, f"denied error_code={error.error_code}")
+            outcome = f"denied error_code={error.error_code}"
             raise
-        # Logged after the block: only now is the transaction committed.
-        self._log_outcome(command, f"applied id={bulk_payment.id}")
+        finally:
+            # Failures too: if the outcome is unknown, the log must tell whose payment it was.
+            self._log_outcome(command, outcome)
         return BulkPaymentDTO.from_domain(bulk_payment)
 
     @staticmethod
