@@ -1,16 +1,14 @@
-import os
-import sys
 from collections.abc import Iterator
 
 import pytest
 from testcontainers.community.postgres import PostgresContainer
+from testcontainers.core.config import testcontainers_config
 
 from tax_dom.shared.settings import Settings
 
-if sys.platform == "darwin":
-    # Docker runs in a VM on macOS: the host socket path cannot be mounted into the cleanup
-    # container of testcontainers, while the standard path exists inside the VM.
-    os.environ.setdefault("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", "/var/run/docker.sock")
+# The cleanup container (Ryuk) fails at random: testcontainers may ask for its port before Docker
+# has published it. The fixture below removes the database itself; only a killed run leaks it.
+testcontainers_config.ryuk_disabled = True
 
 
 @pytest.fixture(scope="session")
