@@ -80,6 +80,13 @@ The API key is checked first, in a short read-only transaction of its own. Then
    the total. If any rule fails, roll back and answer 422.
 4. Change the balances, store the payments, commit, and only then answer 201.
 
+| Status | Meaning |
+|---|---|
+| 201 | All payments are applied |
+| 401, 403 | The API key is missing or unknown, or belongs to a firm other than the payer |
+| 422 | Denied, nothing was applied; `error_code` gives the reason |
+| 503 | The database is busy (nothing was applied) or unavailable (the outcome is unknown) |
+
 The locks live in the database, so this holds for any number of server instances. Two requests
 cannot spend the same money, because the second one waits and then reads the new balance. They do
 not deadlock either, because every request locks firms in the same order. The price is that
@@ -98,12 +105,22 @@ transaction credits the payees, and every `UPDATE` keeps its row locked until th
 B while B pays A, each request would lock its own payer first and then wait for the other one: a
 deadlock. We tried it: with three firms paying each other, almost all of 150 parallel requests
 failed with deadlocks and lock timeouts, while ordered locks let all of them through. The rows
-have to be locked in a common order anyway, and once they are, a plain check is
-enough. `CHECK (balance_cents >= 0)` remains as the last line of defence.
+have to be locked in a common order anyway, and once they are, a plain check is enough.
+`CHECK (balance_cents >= 0)` remains as the last line of defence.
 
 The code is split into thin layers: the rules (`domain.py`) are pure functions, the service owns
 the transaction, and SQL is isolated in `infra/`. That is a lot of structure for one endpoint, but
 the rules can be tested without a database and the locking code can be reviewed in one place.
+
+If you review the code, start with these files in `src/tax_dom/payments/`:
+
+- `service.py`: the transaction and the order of the steps;
+- `infra/repository.py`: the locks and the SQL;
+- `domain.py`: the rules.
+
+The races are covered by `tests/integration/payments/test_concurrency.py` and
+`test_idempotency.py`: two application instances with separate connection pools share one
+PostgreSQL.
 
 ## Assumptions
 
@@ -111,10 +128,8 @@ the rules can be tested without a database and the locking code can be reviewed 
   external payment providers to coordinate with.
 - The brief does not mention access control. Moving money for anyone who knows a firm's UUID
   felt wrong, so each firm has its own API key (`X-API-Key` header) and can only pay from its own
-  balance. A missing or unknown key gives 401, a key of another firm gives 403.
-  The key is checked before the fields of the body, so a stranger learns nothing about the format.
-  Only a body that is not valid JSON gives 422 even without a key, because the framework parses
-  JSON first.
+  balance. The key is checked before the fields of the body. Only a body that is not valid JSON
+  gives 422 even without a key, because the framework parses JSON first.
 - The brief sets no limit on the number of payments. We accept up to 1000 per request, so that
   a single request cannot hold locks on many firms for long.
 - An amount has at most 12 digits before the decimal point, so the total of the largest request
@@ -163,8 +178,8 @@ the rules can be tested without a database and the locking code can be reviewed 
   earlier than the payment it had waited for. `created_at` now uses `clock_timestamp()`, taken
   while the firms are locked, so it follows the real order of transfers.
 - **A race test that could not fail.** The first test of the lock order stayed green without
-  `ORDER BY`, because the sample firms happen to have the same order by id and by UUID. We now
-  check every concurrency test by breaking the code on purpose.
+  `ORDER BY`, because the sample firms happen to have the same order by id and by UUID. We found
+  it by breaking the code on purpose, and then checked the other concurrency tests the same way.
 
 ## Possible improvements
 
@@ -178,6 +193,25 @@ the rules can be tested without a database and the locking code can be reviewed 
   for one busy firm it may take seconds to answer, and a load balancer with a short timeout could
   drop a working instance.
 - Add metrics, tracing, rate limiting and a limit on the size of a request body.
+
+## How AI was used
+
+The only AI tool was **Claude Code**, in two roles:
+
+- **Building.** One long session: discussing the brief, writing `CLAUDE.md` with the agreed
+  decisions, then the code, tests and documentation, one branch per stage.
+- **Reviewing.** Separate sessions that had not taken part in the design discussion reviewed the
+  stages before they were merged. They found real problems: a stalled connection pool, a timeout
+  reported as 500, a missing rollback test, and demo keys that could be attached to another firm.
+
+I made the decisions and approved the stages: a synchronous stack, a mandatory API key, the
+optional idempotency key, a separate table that links the payments of a request, and leaving out
+the storage of denied requests to keep the scope reasonable.
+
+- [`CLAUDE.md`](CLAUDE.md) holds the instructions and decisions the agent worked from (in Russian).
+- [`docs/ai-logs/`](docs/ai-logs/) holds the conversations, unedited (mostly in Russian). Only the
+  context that Claude Code adds by itself is left out, such as system reminders and tool lists. The
+  original session files are available on request.
 
 ## Two quick questions
 
