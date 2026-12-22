@@ -1,8 +1,6 @@
 name: CI
 
-on:
-  push:
-  pull_request:
+on: push
 
 permissions:
   contents: read
@@ -32,3 +30,14 @@ jobs:
           version: "0.13.10"
       - run: uv sync --locked
       - run: ${{ matrix.run }}
+
+  docker:
+    name: docker compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Waits until the API is healthy, so it covers the image, the migrations and the seed.
+      - run: docker compose up --build --wait
+      - if: failure()
+        run: docker compose logs
