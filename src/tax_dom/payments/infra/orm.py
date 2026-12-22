@@ -1,0 +1,72 @@
+from datetime import datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from tax_dom.shared.db import Base
+
+
+class FirmRow(Base):
+    __tablename__ = "firms"
+    __table_args__ = (
+        CheckConstraint("balance_cents >= 0", name="balance_not_negative"),
+        # Requests are looked up by the canonical form, so any other spelling is unreachable.
+        CheckConstraint(
+            "uuid ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'",
+            name="uuid_canonical",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    name: Mapped[str] = mapped_column(Text)
+    balance_cents: Mapped[int] = mapped_column(BigInteger)
+    uuid: Mapped[str] = mapped_column(Text, unique=True)
+
+
+class BulkPaymentRow(Base):
+    """One applied request; denied requests are not stored."""
+
+    __tablename__ = "bulk_payments"
+    __table_args__ = (
+        # NULL keys are distinct, so requests without a key never conflict.
+        UniqueConstraint("payer_firm_id", "idempotency_key"),
+        CheckConstraint("total_cents > 0", name="total_positive"),
+        CheckConstraint(
+            "(idempotency_key IS NULL) = (request_hash IS NULL)", name="key_with_request_hash"
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    payer_firm_id: Mapped[int] = mapped_column(ForeignKey("firms.id"))
+    total_cents: Mapped[int] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
+    request_hash: Mapped[str | None] = mapped_column(Text)
+
+
+class PaymentRow(Base):
+    __tablename__ = "payments"
+    __table_args__ = (
+        # Keeps the order of the request and serves as the index for reading it back.
+        UniqueConstraint("bulk_payment_id", "position"),
+        CheckConstraint("amount_cents > 0", name="amount_positive"),
+        CheckConstraint("payer_firm_id <> payee_firm_id", name="payer_is_not_payee"),
+        CheckConstraint("position >= 0", name="position_not_negative"),
+    )
+
+    id: Mapped[int] = mapped_column(Identity(), primary_key=True)
+    bulk_payment_id: Mapped[int] = mapped_column(ForeignKey("bulk_payments.id"))
+    position: Mapped[int]
+    payer_firm_id: Mapped[int] = mapped_column(ForeignKey("firms.id"))
+    payee_firm_id: Mapped[int] = mapped_column(ForeignKey("firms.id"))
+    amount_cents: Mapped[int] = mapped_column(BigInteger)
+    description: Mapped[str] = mapped_column(Text)
