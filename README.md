@@ -10,7 +10,7 @@ payment is applied, or none is.
 > - [x] Database schema and migration
 > - [x] Request validation and the rules that accept or deny a request
 > - [x] `POST /bulk-payments`: row locks and a single transaction
-> - [ ] Concurrency tests
+> - [x] Concurrency tests
 > - [ ] API keys
 > - [ ] Idempotency key
 > - [ ] Docker Compose, demo data, health check, CI
@@ -34,7 +34,9 @@ simultaneous payments to one popular firm wait for each other.
 prevents double spending, and it would be enough if we only debited the payer. But the same
 transaction credits the payees, and every `UPDATE` keeps its row locked until the commit. If A pays
 B while B pays A, each request would lock its own payer first and then wait for the other one: a
-deadlock. The rows have to be locked in a common order anyway, and once they are, a plain check is
+deadlock. We tried it: with three firms paying each other, almost all of 150 parallel requests
+failed with deadlocks and lock timeouts, while ordered locks let all of them through. The rows
+have to be locked in a common order anyway, and once they are, a plain check is
 enough. `CHECK (balance_cents >= 0)` remains as the last line of defence.
 
 The code is split into thin layers: the rules (`domain.py`) are pure functions, the service owns
@@ -89,6 +91,9 @@ the rules can be tested without a database and the locking code can be reviewed 
 - **`now()` is the start of the transaction.** A request that waited for a lock was recorded as
   earlier than the payment it had waited for. `created_at` now uses `clock_timestamp()`, taken
   while the firms are locked, so it follows the real order of transfers.
+- **A race test that could not fail.** The first test of the lock order stayed green without
+  `ORDER BY`, because the sample firms happen to have the same order by id and by UUID. We now
+  check every concurrency test by breaking the code on purpose.
 
 ## Possible improvements
 
