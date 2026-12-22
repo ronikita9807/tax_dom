@@ -203,7 +203,33 @@ def test_locked_firm_returns_503_and_changes_nothing(
     assert "SELECT" not in caplog.text
 
 
-def test_unreachable_database_returns_503_with_unknown_outcome() -> None:
+def test_connection_lost_during_payment_returns_503_and_logs_the_payer(
+    client: TestClient, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    with (
+        caplog.at_level(logging.INFO, logger="tax_dom"),
+        ThreadPoolExecutor(1) as executor,
+        db.begin() as other_transaction,
+    ):
+        other_transaction.execute(text("SELECT id FROM firms FOR UPDATE"))
+        future = executor.submit(pay, client, SAMPLE_REQUEST)
+        # The API key is already checked: the request waits for the locks of the payment.
+        wait_for_blocked_queries(db, 1)
+        other_transaction.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            )
+        )
+        response = future.result()
+
+    assert response.status_code == 503
+    assert response.json()["error_code"] == "database_unavailable"
+    assert f"bulk payment failed payer={PINECREST}" in caplog.text
+    assert read_balances(db) == BALANCES
+
+
+def test_unreachable_database_returns_503() -> None:
     settings = Settings.model_validate(
         {"database_url": "postgresql+psycopg://user:s3cret@127.0.0.1:1/app"}
     )
