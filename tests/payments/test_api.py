@@ -11,6 +11,7 @@ from tax_dom.main import create_app
 from tax_dom.shared.settings import Settings
 from tests.payments.database import count_rows, read_balances, wait_for_blocked_queries
 from tests.payments.sample import (
+    API_KEYS,
     BALANCES,
     LOPEZ,
     NAIR,
@@ -18,12 +19,13 @@ from tests.payments.sample import (
     SAMPLE_REQUEST,
     UNKNOWN,
     bulk_payment,
+    pay,
     payment,
 )
 
 
 def test_sample_request_moves_money_and_stores_payments(client: TestClient, db: Engine) -> None:
-    response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
+    response = pay(client, SAMPLE_REQUEST)
 
     assert response.status_code == 201
     assert read_balances(db) == {PINECREST: 3_674_875, LOPEZ: 170_075, NAIR: 1_405_050}
@@ -46,7 +48,7 @@ def test_sample_request_moves_money_and_stores_payments(client: TestClient, db: 
 def test_response_describes_created_payments_in_request_order(
     client: TestClient, db: Engine
 ) -> None:
-    body = client.post("/bulk-payments", json=SAMPLE_REQUEST).json()
+    body = pay(client, SAMPLE_REQUEST).json()
 
     with db.connect() as connection:
         ids = connection.execute(text("SELECT id FROM payments ORDER BY position")).scalars().all()
@@ -67,7 +69,7 @@ def test_response_describes_created_payments_in_request_order(
 def test_largest_request_is_applied(client: TestClient, db: Engine) -> None:
     request = bulk_payment(PINECREST, *[payment(NAIR, "0.01", str(i)) for i in range(1000)])
 
-    response = client.post("/bulk-payments", json=request)
+    response = pay(client, request)
 
     assert response.status_code == 201
     assert [p["description"] for p in response.json()["payments"]] == [str(i) for i in range(1000)]
@@ -77,7 +79,7 @@ def test_largest_request_is_applied(client: TestClient, db: Engine) -> None:
 def test_request_for_the_whole_balance_is_applied(client: TestClient, db: Engine) -> None:
     request = bulk_payment(LOPEZ, payment(NAIR, "200"), payment(PINECREST, "300"))
 
-    response = client.post("/bulk-payments", json=request)
+    response = pay(client, request)
 
     assert response.status_code == 201
     assert read_balances(db)[LOPEZ] == 0
@@ -111,7 +113,7 @@ def test_request_for_the_whole_balance_is_applied(client: TestClient, db: Engine
 def test_denied_request_changes_nothing(
     client: TestClient, db: Engine, request_body: dict[str, Any], error_code: str
 ) -> None:
-    response = client.post("/bulk-payments", json=request_body)
+    response = pay(client, request_body)
 
     assert response.status_code == 422
     assert response.json()["error_code"] == error_code
@@ -128,7 +130,7 @@ def test_failure_after_first_write_rolls_everything_back(settings: Settings, db:
         )
     try:
         with TestClient(create_app(settings), raise_server_exceptions=False) as client:
-            response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
+            response = pay(client, SAMPLE_REQUEST)
     finally:
         with db.begin() as connection:
             connection.execute(text("ALTER TABLE payments DROP CONSTRAINT test_failure"))
@@ -145,12 +147,40 @@ def test_created_at_is_the_time_of_the_transfer_not_of_the_wait(
     with ThreadPoolExecutor(1) as executor:
         with db.begin() as other_transaction:
             other_transaction.execute(text("SELECT id FROM firms FOR UPDATE"))
-            future = executor.submit(client.post, "/bulk-payments", json=SAMPLE_REQUEST)
+            future = executor.submit(pay, client, SAMPLE_REQUEST)
             wait_for_blocked_queries(db, 1)
             released_at = other_transaction.execute(text("SELECT clock_timestamp()")).scalar_one()
         response = future.result()
 
     assert datetime.fromisoformat(response.json()["created_at"]) > released_at
+
+
+@pytest.mark.parametrize("headers", [{}, {"X-API-Key": ""}, {"X-API-Key": "unknown"}])
+def test_request_without_valid_api_key_returns_401(
+    client: TestClient, db: Engine, headers: dict[str, str]
+) -> None:
+    response = client.post("/bulk-payments", json=SAMPLE_REQUEST, headers=headers)
+
+    assert response.status_code == 401
+    assert response.json()["error_code"] == "invalid_api_key"
+    assert response.headers["www-authenticate"] == "APIKey"
+    assert read_balances(db) == BALANCES
+
+
+def test_stranger_learns_nothing_about_the_body(client: TestClient) -> None:
+    response = client.post("/bulk-payments", json={})
+
+    assert response.status_code == 401
+
+
+def test_api_key_of_another_firm_returns_403(client: TestClient, db: Engine) -> None:
+    response = client.post(
+        "/bulk-payments", json=SAMPLE_REQUEST, headers={"X-API-Key": API_KEYS[LOPEZ]}
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error_code"] == "payer_is_not_caller"
+    assert read_balances(db) == BALANCES
 
 
 def test_locked_firm_returns_503_and_changes_nothing(
@@ -163,7 +193,7 @@ def test_locked_firm_returns_503_and_changes_nothing(
             text("SELECT id FROM firms WHERE uuid = :uuid FOR UPDATE"), {"uuid": LOPEZ}
         )
         with caplog.at_level(logging.INFO, logger="tax_dom"):
-            response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
+            response = pay(client, SAMPLE_REQUEST)
 
     assert response.status_code == 503
     assert response.json()["error_code"] == "database_busy"
@@ -173,13 +203,39 @@ def test_locked_firm_returns_503_and_changes_nothing(
     assert "SELECT" not in caplog.text
 
 
-def test_unreachable_database_returns_503_with_unknown_outcome() -> None:
+def test_connection_lost_during_payment_returns_503_and_logs_the_payer(
+    client: TestClient, db: Engine, caplog: pytest.LogCaptureFixture
+) -> None:
+    with (
+        caplog.at_level(logging.INFO, logger="tax_dom"),
+        ThreadPoolExecutor(1) as executor,
+        db.begin() as other_transaction,
+    ):
+        other_transaction.execute(text("SELECT id FROM firms FOR UPDATE"))
+        future = executor.submit(pay, client, SAMPLE_REQUEST)
+        # The API key is already checked: the request waits for the locks of the payment.
+        wait_for_blocked_queries(db, 1)
+        other_transaction.execute(
+            text(
+                "SELECT pg_terminate_backend(pid) FROM pg_stat_activity "
+                "WHERE wait_event_type = 'Lock' AND datname = current_database()"
+            )
+        )
+        response = future.result()
+
+    assert response.status_code == 503
+    assert response.json()["error_code"] == "database_unavailable"
+    assert f"bulk payment failed payer={PINECREST}" in caplog.text
+    assert read_balances(db) == BALANCES
+
+
+def test_unreachable_database_returns_503() -> None:
     settings = Settings.model_validate(
         {"database_url": "postgresql+psycopg://user:s3cret@127.0.0.1:1/app"}
     )
 
     with TestClient(create_app(settings)) as client:
-        response = client.post("/bulk-payments", json=SAMPLE_REQUEST)
+        response = pay(client, SAMPLE_REQUEST)
 
     assert response.status_code == 503
     assert response.json()["error_code"] == "database_unavailable"
@@ -194,7 +250,7 @@ def test_more_requests_than_connections_do_not_stall_the_pool(
     request = bulk_payment(PINECREST, payment(NAIR, "1"))
 
     with TestClient(create_app(settings)) as client, ThreadPoolExecutor(20) as executor:
-        futures = [executor.submit(client.post, "/bulk-payments", json=request) for _ in range(60)]
+        futures = [executor.submit(pay, client, request) for _ in range(60)]
         responses = [future.result() for future in futures]
 
     assert {response.status_code for response in responses} == {201}

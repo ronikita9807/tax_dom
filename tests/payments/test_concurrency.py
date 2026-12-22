@@ -12,7 +12,7 @@ from sqlalchemy import Engine, text
 from tax_dom.main import create_app
 from tax_dom.shared.settings import Settings
 from tests.payments.database import count_rows, read_balances, wait_for_blocked_queries
-from tests.payments.sample import BALANCES, LOPEZ, NAIR, PINECREST, bulk_payment, payment
+from tests.payments.sample import BALANCES, LOPEZ, NAIR, PINECREST, bulk_payment, pay, payment
 
 
 @pytest.fixture
@@ -31,10 +31,7 @@ def test_simultaneous_requests_cannot_spend_the_same_money(
         # All requests are in flight before any of them can read the balance.
         with db.begin() as gate:
             gate.execute(text("SELECT id FROM firms FOR UPDATE"))
-            futures = [
-                executor.submit(instances[i % 2].post, "/bulk-payments", json=request)
-                for i in range(20)
-            ]
+            futures = [executor.submit(pay, instances[i % 2], request) for i in range(20)]
             wait_for_blocked_queries(db, 20)
         responses = [future.result() for future in futures]
 
@@ -53,6 +50,8 @@ def test_firms_are_locked_in_id_order_whoever_pays(client: TestClient, db: Engin
     with db.begin() as connection:
         # Nair gets the lowest id but stays last both by uuid and by position in the table, so
         # neither an index scan nor a table scan returns the firms in the order of ids.
+        # Its API key refers to the old id and is not needed here.
+        connection.execute(text("DELETE FROM api_keys WHERE firm_id = 3"))
         connection.execute(text("UPDATE firms SET id = 0 WHERE uuid = :uuid"), {"uuid": NAIR})
     request = bulk_payment(LOPEZ, payment(PINECREST, "1"), payment(NAIR, "1"))
 
@@ -61,7 +60,7 @@ def test_firms_are_locked_in_id_order_whoever_pays(client: TestClient, db: Engin
             other_transaction.execute(
                 text("SELECT id FROM firms WHERE uuid = :uuid FOR UPDATE"), {"uuid": PINECREST}
             )
-            future = executor.submit(client.post, "/bulk-payments", json=request)
+            future = executor.submit(pay, client, request)
             wait_for_blocked_queries(db, 1)
             # Ids are Nair < Pinecrest < Lopez: the request holds Nair and waits for Pinecrest.
             free = other_transaction.execute(
@@ -84,10 +83,7 @@ def test_firms_paying_each_other_do_not_deadlock(
     ]
 
     with ThreadPoolExecutor(20) as executor:
-        futures = [
-            executor.submit(instances[i % 2].post, "/bulk-payments", json=requests[i % 3])
-            for i in range(150)
-        ]
+        futures = [executor.submit(pay, instances[i % 2], requests[i % 3]) for i in range(150)]
         responses = [future.result() for future in futures]
 
     assert Counter(response.status_code for response in responses) == {201: 150}
