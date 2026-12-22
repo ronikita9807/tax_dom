@@ -1,0 +1,52 @@
+# Local demo: the credentials here are not secrets.
+x-app: &app
+  build: .
+  image: tax-dom
+  environment:
+    DATABASE_URL: postgresql+psycopg://tax_dom:tax_dom@db:5432/tax_dom
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: tax_dom
+      POSTGRES_PASSWORD: tax_dom
+      POSTGRES_DB: tax_dom
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      # Over TCP: during initialisation PostgreSQL listens only on the local socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "tax_dom"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
+
+  # Runs once and exits. Not part of the API startup: several instances would migrate at once.
+  setup:
+    <<: *app
+    command: ["sh", "-c", "alembic upgrade head && python -m tax_dom.seed"]
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    <<: *app
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+      start_interval: 1s
+
+volumes:
+  db-data:
